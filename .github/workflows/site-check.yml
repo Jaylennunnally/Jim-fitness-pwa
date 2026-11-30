@@ -34,6 +34,106 @@ jobs:
           p.on('console', m => m.type() === 'error' && errs.push(m.text()));
           const r = await p.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
           if (!r.ok()) errs.push('HTTP ' + r.status());
+          await p.close();
+
+          const demo = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const d = await demo.newPage();
+          const sheetHits = [];
+          d.on('pageerror', e => errs.push(e.message));
+          d.on('console', m => m.type() === 'error' && errs.push(m.text()));
+          d.on('request', req => { if (req.url().includes('script.google.com')) sheetHits.push(req.url()); });
+          await d.goto('http://localhost:8080/demo.html', { waitUntil: 'networkidle' });
+          await d.waitForURL(/demo=1/, { timeout: 15000 });
+          await d.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await d.click('#tabSplit');
+          await d.waitForSelector('#splitFocus');
+          await d.click('#splitDays button[data-day="Mon"]');
+          const mon = await d.locator('#splitBody').innerText();
+          if (!mon.includes('Incline dumbbell press') || !mon.includes('Flat bench press')) errs.push('Monday split did not keep a blank Day row with the day above it');
+          if (!mon.includes('4x8-10') || !mon.includes('Hanging leg raise') || !mon.includes('Rest 2 min')) errs.push('Monday split is missing sets, rest, or extras');
+          if (await d.locator('#splitBody').evaluate(el => el.scrollWidth > el.clientWidth + 2)) errs.push('Split body overflows the phone width');
+          const pageOverflow = await d.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          if (pageOverflow > 1) errs.push('Phone page overflows by ' + pageOverflow);
+          await d.click('#splitDays button[data-day="Tue"]');
+          if (!(await d.locator('#splitBody').innerText()).includes('Curl & hammer')) errs.push('Exercise name was escaped incorrectly');
+          await d.click('#splitDays button[data-day="Mon"]');
+          const bench = d.getByRole('button', { name: /Flat bench press/ });
+          if (await bench.getAttribute('aria-pressed') !== 'true') errs.push('Sample check was not already on');
+          await bench.click();
+          if (await bench.getAttribute('aria-pressed') !== 'false') errs.push('Demo check did not toggle');
+          await bench.click();
+          await d.click('#splitDays button[data-day="Sun"]');
+          if (!(await d.locator('#splitBody').innerText()).includes('Rest day')) errs.push('Sunday is not a rest day');
+          await d.click('#planSeg button[data-plan="break"]');
+          await d.click('#splitDays button[data-day="Mon"]');
+          if (!(await d.locator('#splitFocus').innerText()).includes('Break push')) errs.push('Break split did not switch');
+          await d.reload({ waitUntil: 'networkidle' });
+          await d.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await d.click('#tabSplit');
+          const remembered = await d.getAttribute('#planSeg button[data-plan="break"]', 'class');
+          if (!remembered || remembered.indexOf('on') < 0) errs.push('Semester/Break choice was not remembered');
+          if (sheetHits.length) errs.push('Demo mode contacted a sheet');
+          await demo.close();
+
+          const live = await b.newContext();
+          const livePage = await live.newPage();
+          livePage.on('pageerror', e => errs.push('live ' + e.message));
+          livePage.on('console', m => m.type() === 'error' && errs.push('live ' + m.text()));
+          let writes = 0;
+          await livePage.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            const action = new URL(url).searchParams.get('action');
+            if (action === 'splitDone') {
+              writes += 1;
+              await new Promise(res => setTimeout(res, 700));
+              const body = writes === 1
+                ? { ok:false, error:'nope' }
+                : { ok:true, data:{ plans:{ semester:{ banner:'', rows:[] }, break:{ banner:'', rows:[] } }, extras:{ blocks:[] } } };
+              return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(body) });
+            }
+            if (action === 'split') {
+              return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify({ ok:true, data:{
+                plans:{
+                  semester:{ banner:'Live sample', rows:[
+                    { sheet:'Semester Split', row:3, col:'Done', day:'Mon', focus:'Push', n:'1', name:'Incline dumbbell press', sets:'4x8', rest:'2 min', notes:'', done:false },
+                    { sheet:'Semester Split', row:4, col:'Done', day:'', focus:'', n:'2', name:'Flat bench press', sets:'4x6', rest:'2 min', notes:'', done:false }
+                  ]},
+                  break:{ banner:'', rows:[] }
+                },
+                extras:{ blocks:[] }
+              }})});
+            }
+            const today = new Date();
+            const iso = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
+            return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify({ ok:true, data:{
+              today:iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[]
+            }})});
+          });
+          await livePage.addInitScript(() => {
+            const today = new Date();
+            const iso = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
+            localStorage.setItem('jim_url', 'https://script.google.com/macros/s/TESTONLY/exec');
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', JSON.stringify({ today:iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] }));
+            localStorage.setItem('jim_split_plan', 'semester');
+          });
+          await livePage.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
+          await livePage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await livePage.click('#tabSplit');
+          await livePage.waitForSelector('button.ex');
+          const rowBtn = livePage.getByRole('button', { name: /Flat bench press/ });
+          await rowBtn.click();
+          if (await rowBtn.getAttribute('aria-pressed') !== 'true') errs.push('Check was not optimistic');
+          await livePage.waitForFunction(() => {
+            const b = [...document.querySelectorAll('button.ex')].find(el => el.textContent.includes('Flat bench press'));
+            return b && b.getAttribute('aria-pressed') === 'false' && document.body.textContent.includes('put back');
+          }, { timeout: 5000 });
+          await rowBtn.click();
+          await livePage.waitForTimeout(1200);
+          if (await rowBtn.getAttribute('aria-pressed') !== 'true') errs.push('A successful save did not keep the check');
+          await live.close();
+
           await b.close();
           if (errs.length) { console.error(errs.join('\n')); process.exit(1); }
           console.log('Loaded with no errors');
