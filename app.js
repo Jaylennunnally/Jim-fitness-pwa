@@ -5,6 +5,7 @@ let dashFlight=null,splitFlight=null,dashAbort=null,splitAbort=null,saveAbort=nu
 const desired=new Map(),confirmed=new Map(),acked=new Map(),queues=new Map();
 const SPLIT_KEY='jim_split',SPLIT_FRESH_MS=15000,API_MS=15000,CACHE_V=1;
 const DEMO=/[?&]demo=1\b/.test(location.search);
+const SHELL_V='jim-shell-v9';
 const EDIT_PREVIEW=/[?&]editpreview=1\b/.test(location.search);
 function canEdit(){return EDIT_PREVIEW||(!DEMO&&jimBackend()==='supabase')}
 function extraSection(title){const text=String(title||'').toLowerCase();if(/\b(cardio|conditioning|treadmill|bike|run|jog)\b/.test(text))return 'cardio';if(/\b(abs|core)\b/.test(text))return 'abs';return 'extra'}
@@ -216,7 +217,16 @@ const prevFood=D&&D.food;D=d;if(window.jimNative)callNative(()=>window.jimNative
 try{saveData(d)}catch(e){}
 dashNote=updatedLabel(Date.now());if(!holdUpdating&&mode!=='split')status(dashNote);render();return 'ok'}
 function hide(){const s=$('splash');if(!s)return;s.style.opacity=0;setTimeout(()=>s.remove(),380)}
-function show(){$('setup').style.display='none';$('demoFail').style.display='none';$('app').style.display='block'}
+function show(){$('setup').style.display='none';$('demoFail').style.display='none';$('app').style.display='block';paintBuild()}
+function paintBuild(){let el=$('build');if(!el){const reset=$('reset');if(!reset||!reset.parentNode)return;el=document.createElement('p');el.id='build';el.className='fine';reset.parentNode.appendChild(el)}el.textContent=SHELL_V}
+function reloadForShell(){if(DEMO)return;const stamp=Number(sessionStorage.getItem('jim_sw_reload')||0);if(Date.now()-stamp<15000)return;sessionStorage.setItem('jim_sw_reload',String(Date.now()));location.reload()}
+function watchShell(){if(!('serviceWorker' in navigator)||!location.protocol.startsWith('http'))return;
+const had=!!navigator.serviceWorker.controller;
+navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had)reloadForShell()});
+navigator.serviceWorker.addEventListener('message',e=>{const d=e.data;if(d&&d.type==='shell-updated'&&d.version&&d.version!==SHELL_V)reloadForShell()});
+const opts={updateViaCache:'none'};
+navigator.serviceWorker.register('sw.js',opts).then(reg=>{if(reg&&reg.update)reg.update().catch(()=>{})}).catch(()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
 const mask=u=>{const m=/\/s\/([^/]+)\/exec/.exec(u||'');return m?'…/s/'+m[1].slice(0,4)+'…'+m[1].slice(-4)+'/exec':''};
 function setup(changing){paintConnect();const supa=jimBackend()==='supabase';const cur=supa?'':cfg().url;$('sUrl').value='';$('sKey').value='';$('sErr').textContent='';
 if($('sSupaUrl')){$('sSupaUrl').value=LS.getItem('jim_supabase_url')||'';$('sSupaKey').value=LS.getItem('jim_supabase_anon_key')||'';$('sEmail').value=LS.getItem('jim_supabase_email')||'';$('sPass').value=''}
@@ -360,7 +370,8 @@ $('msg').textContent='Saving…';try{const d=await api('&action=add&date='+sel+'
 function rollClock(){const day=todayKey(),wk=weekKey(new Date());let moved=false;if(day!==todaySeen){if(splitDay===todaySeen)splitDay=day;todaySeen=day;moved=true}if(wk!==seenWeek){seenWeek=wk;if(splitData){stripDoneFlags(splitData);desired.clear();confirmed.clear();acked.clear();moved=true;saveSplitCache()}}if(moved&&mode==='split')renderSplit()}
 document.addEventListener('visibilitychange',()=>{if(document.hidden||DEMO)return;rollClock();load();if(mode==='split')loadSplit()});setInterval(()=>{if(!document.hidden&&!DEMO){load();if(mode==='split')loadSplit()}},60000);
 addEventListener('storage',e=>{if(DEMO)return;if(e.key==='jim_url'||e.key==='jim_key')location.reload()});
-if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
+paintBuild();
+watchShell();
 // boot: sample mode for previews (?demo=1), cached data instantly, then refresh
 if(DEMO){const go=()=>{if(!window.JIM_DEMO){$('setup').style.display='none';$('app').style.display='none';$('demoFail').style.display='block';setTimeout(hide,200);return}D=window.JIM_DEMO;show();render();dashNote='Sample data · demo mode';status(dashNote);$('reset').textContent='Exit demo';setTimeout(hide,200)};
 $('demoRetry').onclick=()=>location.reload();$('demoExit').onclick=()=>{location.href=location.pathname};
