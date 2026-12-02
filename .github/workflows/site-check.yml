@@ -14,6 +14,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Test Supabase scaffolding
+        run: |
+          npm ci
+          npm run build:data
+          git diff --exit-code -- src/data/jim-data.js
+          npm test
       - name: Validate HTML
         run: npx --yes html-validate@8 "**/*.html"
       - name: Check links
@@ -30,10 +36,19 @@ jobs:
           import { chromium } from 'playwright';
           const b = await chromium.launch(); const p = await b.newPage();
           const errs = [];
+          const supaHits = [];
           p.on('pageerror', e => errs.push(e.message));
           p.on('console', m => m.type() === 'error' && errs.push(m.text()));
+          p.on('request', req => {
+            const url = req.url();
+            if (url.includes('supabase.co') || url.includes('jim-data.js')) supaHits.push(url);
+          });
           const r = await p.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
           if (!r.ok()) errs.push('HTTP ' + r.status());
+          await p.waitForSelector('#sheetConnect', { state: 'visible', timeout: 5000 });
+          if (await p.locator('#supaConnect').isVisible()) errs.push('Supabase connect form is visible on the default sheet screen');
+          if (!(await p.locator('#sUrl').isVisible())) errs.push('Sheet link field is hidden');
+          if (supaHits.length) errs.push('Default page loaded Supabase ' + supaHits.join(' '));
           await p.close();
 
           const demo = await b.newContext({ viewport: { width: 390, height: 844 } });
@@ -80,6 +95,10 @@ jobs:
           livePage.on('pageerror', e => errs.push('live ' + e.message));
           livePage.on('console', m => m.type() === 'error' && errs.push('live ' + m.text()));
           let writes = 0;
+          livePage.on('request', req => {
+            const url = req.url();
+            if (url.includes('supabase.co') || url.includes('jim-data.js')) errs.push('sheet mode called Supabase');
+          });
           await livePage.route('**/*', async route => {
             const url = route.request().url();
             if (!url.includes('script.google.com')) return route.continue();
@@ -121,6 +140,7 @@ jobs:
           await livePage.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
           await livePage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
           await livePage.click('#tabSplit');
+          await livePage.click('#splitDays button[data-day="Mon"]');
           await livePage.waitForSelector('button.ex');
           const rowBtn = livePage.getByRole('button', { name: /Flat bench press/ });
           await rowBtn.click();
@@ -133,6 +153,25 @@ jobs:
           await livePage.waitForTimeout(1200);
           if (await rowBtn.getAttribute('aria-pressed') !== 'true') errs.push('A successful save did not keep the check');
           await live.close();
+
+          const supa = await b.newContext();
+          const s = await supa.newPage();
+          const optInHits = [];
+          s.on('pageerror', e => errs.push('supa ' + e.message));
+          s.on('console', m => m.type() === 'error' && errs.push('supa ' + m.text()));
+          s.on('request', req => {
+            const url = req.url();
+            if (url.includes('script.google.com') || url.includes('supabase.co')) optInHits.push(url);
+          });
+          await s.goto('http://localhost:8080/?backend=supabase', { waitUntil: 'networkidle' });
+          await s.waitForSelector('#supaConnect', { state: 'visible', timeout: 8000 });
+          if (await s.locator('#sheetConnect').isVisible()) errs.push('Sheet form still visible in supabase mode');
+          if (!(await s.locator('#sSupaUrl').isVisible())) errs.push('Supabase URL field is hidden');
+          const supaText = await s.locator('#setup').innerText();
+          if (!supaText.includes('Publishable or anon key')) errs.push('Supabase connect copy is missing');
+          if (supaText.includes('/exec')) errs.push('Supabase connect screen still shows the sheet link');
+          if (optInHits.length) errs.push('Supabase setup contacted a backend ' + optInHits.join(' '));
+          await supa.close();
 
           await b.close();
           if (errs.length) { console.error(errs.join('\n')); process.exit(1); }

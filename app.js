@@ -7,7 +7,13 @@ const WEEK=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const FULL={Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Friday',Sat:'Saturday',Sun:'Sunday'};
 let plan=LS.getItem('jim_split_plan')==='break'?'break':'semester';
 let splitDay=WEEK[(new Date().getDay()+6)%7];
-const cfg=()=>({url:LS.getItem('jim_url'),key:LS.getItem('jim_key')});
+(function persistBackendFlag(){if(DEMO)return;try{const q=new URLSearchParams(location.search).get('backend');if(q==='supabase'||q==='sheet')LS.setItem('jim_data_backend',q)}catch(e){}})();
+function jimBackend(){if(DEMO)return 'sheet';try{const stored=LS.getItem('jim_data_backend');if(stored==='supabase'||stored==='sheet')return stored}catch(e){}
+if(window.JIM_DATA_BACKEND==='supabase'||window.JIM_DATA_BACKEND==='sheet')return window.JIM_DATA_BACKEND;return 'sheet'}
+const cfg=()=>jimBackend()==='supabase'?{url:'supabase',key:'session'}:{url:LS.getItem('jim_url'),key:LS.getItem('jim_key')};
+function paintConnect(){const supa=jimBackend()==='supabase',sheet=$('sheetConnect'),box=$('supaConnect');if(sheet)sheet.hidden=supa;if(box)box.hidden=!supa}
+async function supabaseApi(extra,c,signal){const ready=window.JIM_DATA_READY;if(ready&&typeof ready.then==='function'){await Promise.race([ready,new Promise((_,rej)=>setTimeout(()=>rej(new Error('Supabase took too long to load')),8000))])}
+if(!window.jimSupabaseApi)throw new Error((window.JIM_DATA_ERROR&&window.JIM_DATA_ERROR.message)||'Supabase is not ready');return window.jimSupabaseApi(extra,c,signal)}
 let view=cfg();
 const sameConn=(a,b)=>!!a&&!!b&&a.url===b.url&&a.key===b.key;
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -110,7 +116,7 @@ if(!view||!sameConn(view,cfg())){mark.done=prev;splitMsg='Connection changed. Re
 const key=(mark.sheet||'')+'|'+mark.row+'|'+mark.col,token=(ticks.get(key)||0)+1;ticks.set(key,token);pendingN++;
 const mine={url:view.url,key:view.key};
 const q='&action=splitDone&sheet='+encodeURIComponent(mark.sheet||'')+'&row='+encodeURIComponent(String(mark.row))+'&col='+encodeURIComponent(mark.col||'')+'&done='+(next?'1':'0')+'&expect='+encodeURIComponent(mark.name||'');
-api(q,mine).then(()=>{if(ticks.get(key)!==token)return;ticks.delete(key)}).catch(e=>{if(ticks.get(key)!==token)return;ticks.delete(key);mark.done=prev;splitMsg=e.message==='unauthorized'?'Token rejected. Tap Change connection.':'Couldn’t save. That check was put back.';renderSplit()}).finally(()=>{pendingN=Math.max(0,pendingN-1)})}
+api(q,mine).then(()=>{if(ticks.get(key)!==token)return;ticks.delete(key)}).catch(e=>{if(ticks.get(key)!==token)return;ticks.delete(key);mark.done=prev;splitMsg=jimBackend()==='supabase'?(e.message||'Could not save that check.'):(e.message==='unauthorized'?'Token rejected. Tap Change connection.':'Couldn’t save. That check was put back.');renderSplit()}).finally(()=>{pendingN=Math.max(0,pendingN-1)})}
 async function loadSplit(){if(mode!=='split')return;
 if(DEMO){splitLoading=false;splitData=window.JIM_DEMO&&window.JIM_DEMO.split?coerceSplit(window.JIM_DEMO.split):null;splitErr=splitData?'':'Sample split is missing.';renderSplit();return}
 if(!cfg().url){splitErr='Connect a sheet first.';splitLoading=false;renderSplit();return}
@@ -120,20 +126,31 @@ try{const data=await api('&action=split',mine);if(n!==splitReq||!sameConn(mine,c
 if(!data||!data.plans){splitErr='deploy';splitLoading=false;if(mode==='split')renderSplit();return}
 if(pendingN>0){splitLoading=false;return}splitData=coerceSplit(data);splitLoading=false;splitErr='';
 if(mode==='split'){status('Updated '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}));renderSplit()}}
-catch(e){if(n!==splitReq||!sameConn(mine,cfg()))return;splitLoading=false;splitErr=e.message==='unauthorized'?'Token rejected. Tap Change connection and check your token.':e.message;if(mode==='split')renderSplit()}}
+catch(e){if(n!==splitReq||!sameConn(mine,cfg()))return;splitLoading=false;splitErr=jimBackend()==='supabase'?(e.message||'Could not load'):(e.message==='unauthorized'?'Token rejected. Tap Change connection and check your token.':e.message);if(mode==='split')renderSplit()}}
 function setMode(next){mode=next;if(!D)return;render();if(mode==='split')loadSplit()}
-async function api(extra,c,signal){if(DEMO)throw new Error('Demo mode does not contact a sheet');c=c||cfg();const u=c.url+'?api=1&key='+encodeURIComponent(c.key)+(extra||'');
+async function api(extra,c,signal){if(DEMO)throw new Error('Demo mode does not contact a sheet');
+if(jimBackend()==='supabase')return supabaseApi(extra,c,signal);c=c||cfg();const u=c.url+'?api=1&key='+encodeURIComponent(c.key)+(extra||'');
 const r=await fetch(u,{redirect:'follow',signal});const j=await r.json();if(!j.ok)throw new Error(j.error||'error');return j.data}
 async function load(){if(DEMO||!cfg().url)return;const mine=cfg();status('Updating…');try{const d=await api('',mine);if(!sameConn(mine,cfg()))return;D=d;view=mine;LS.setItem('jim_data',JSON.stringify(d));status('Updated '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}));render()}
-catch(e){if(!sameConn(mine,cfg()))return;status(e.message==='unauthorized'?'Token rejected – tap Change connection':'Offline – showing saved data');}}
+catch(e){if(!sameConn(mine,cfg()))return;status(jimBackend()==='supabase'?(e.message||'Could not load'):(e.message==='unauthorized'?'Token rejected – tap Change connection':'Offline – showing saved data'));}}
 function hide(){const s=$('splash');s.style.opacity=0;setTimeout(()=>s.remove(),380)}
 function show(){$('setup').style.display='none';$('demoFail').style.display='none';$('app').style.display='block'}
 const mask=u=>{const m=/\/s\/([^/]+)\/exec/.exec(u||'');return m?'…/s/'+m[1].slice(0,4)+'…'+m[1].slice(-4)+'/exec':''};
-function setup(changing){const cur=cfg().url;$('sUrl').value='';$('sKey').value='';$('sErr').textContent='';
-$('sCur').textContent=changing&&cur?'This phone is connected to '+mask(cur)+'. Connecting a different link replaces it here.':'';
+function setup(changing){paintConnect();const supa=jimBackend()==='supabase';const cur=supa?'':cfg().url;$('sUrl').value='';$('sKey').value='';$('sErr').textContent='';
+if($('sSupaUrl')){$('sSupaUrl').value=LS.getItem('jim_supabase_url')||'';$('sSupaKey').value=LS.getItem('jim_supabase_anon_key')||'';$('sEmail').value=LS.getItem('jim_supabase_email')||'';$('sPass').value=''}
+$('sCur').textContent=supa?(changing?'This signs out of Supabase on this phone. The Google Sheet is unchanged.':''):(changing&&cur?'This phone is connected to '+mask(cur)+'. Connecting a different link replaces it here.':'');
 $('sCancel').style.display=changing&&cur?'block':'none';$('app').style.display='none';$('setup').style.display='block';scrollTo(0,0)}
 let connTry=0,connCtl=null;
-$('sGo').onclick=async()=>{if(DEMO)return;const c={url:$('sUrl').value.trim(),key:$('sKey').value.trim()};
+async function connectSupabase(){const url=$('sSupaUrl').value.trim(),key=$('sSupaKey').value.trim(),email=$('sEmail').value.trim(),password=$('sPass').value;
+if(!url||!key||!email||!password){$('sErr').textContent='Fill in the project URL, the publishable key, your email, and your password.';return}
+if(window.JIM_DATA_READY){try{await window.JIM_DATA_READY}catch(e){}}
+if(!window.jimSupabase||!window.jimSupabase.signIn){$('sErr').textContent=(window.JIM_DATA_ERROR&&window.JIM_DATA_ERROR.message)||'Supabase did not load. Stay on the Google Sheet for now.';return}
+$('sErr').textContent='Signing in…';$('sGo').disabled=true;
+try{await window.jimSupabase.signIn({url:url,anonKey:key,email:email,password:password});$('sPass').value='';
+const d=await supabaseApi('');if(!d)throw new Error('No data came back');D=d;sel=null;view=cfg();LS.setItem('jim_data',JSON.stringify(D));show();render();status('Connected');$('sErr').textContent=''}
+catch(e){$('sErr').textContent=e.message||'Could not sign in'}
+finally{$('sGo').disabled=false}}
+$('sGo').onclick=async()=>{if(DEMO)return;if(jimBackend()==='supabase'){await connectSupabase();return}const c={url:$('sUrl').value.trim(),key:$('sKey').value.trim()};
 if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(c.url)){$('sErr').textContent='That doesn’t look like an Apps Script web app link. It should start with https://script.google.com/ and end in /exec.';return}
 if(!c.key){$('sErr').textContent='Paste the token from your own setupToken step.';return}
 if(connCtl)connCtl.abort();connCtl=new AbortController();const ctl=connCtl,tryId=++connTry;
@@ -143,7 +160,9 @@ D=d;sel=null;view={url:c.url,key:c.key};LS.setItem('jim_data',JSON.stringify(D))
 catch(e){if(tryId!==connTry||e.name==='AbortError')return;$('sErr').textContent=(e.message==='unauthorized'?'Token rejected. ':'Could not connect ('+e.message+'). ')+'Check that the link and token are both from your own sheet, and that the deployment’s access is set to Anyone.'}
 finally{if(tryId===connTry)$('sGo').disabled=false}};
 $('sCancel').onclick=()=>{connTry++;if(connCtl){connCtl.abort();connCtl=null}$('sGo').disabled=false;show();render()};
-$('reset').onclick=()=>{if(DEMO){location.href=location.pathname;return}splitData=null;splitErr='';splitMsg='';setup(true)};
+$('reset').onclick=()=>{if(DEMO){location.href=location.pathname;return}
+if(jimBackend()==='supabase'){const done=window.jimSupabase&&window.jimSupabase.signOut?window.jimSupabase.signOut():Promise.resolve();Promise.resolve(done).finally(()=>{splitData=null;splitErr='';splitMsg='';setup(true)});return}
+splitData=null;splitErr='';splitMsg='';setup(true)};
 $('prev').onclick=()=>{sel=shift(sel,-1);render()};$('next').onclick=()=>{if(sel<D.today){sel=shift(sel,1);render()}};
 $('ref').onclick=()=>{load();if(mode==='split')loadSplit()};
 $('tabDash').onclick=()=>setMode('dash');$('tabSplit').onclick=()=>setMode('split');
@@ -165,7 +184,13 @@ if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.
 if(DEMO){const go=()=>{if(!window.JIM_DEMO){$('setup').style.display='none';$('app').style.display='none';$('demoFail').style.display='block';setTimeout(hide,200);return}D=window.JIM_DEMO;show();render();status('Sample data · demo mode');$('reset').textContent='Exit demo';setTimeout(hide,200)};
 $('demoRetry').onclick=()=>location.reload();$('demoExit').onclick=()=>{location.href=location.pathname};
 if(window.JIM_DEMO)go();else{const sc=document.createElement('script');sc.src='demo.js';sc.onload=sc.onerror=go;document.head.appendChild(sc)}return}
-const cached=LS.getItem('jim_data');
+function bootSheet(){const cached=LS.getItem('jim_data');
 if(!cfg().url){setup(false);setTimeout(hide,500);return}
-show();if(cached){view=cfg();D=JSON.parse(cached);const t=iso(new Date());if(D.today!==t){D.today=t}render();setTimeout(hide,250);load()}else{load().then(()=>setTimeout(hide,150))}
+show();if(cached){view=cfg();D=JSON.parse(cached);const t=iso(new Date());if(D.today!==t){D.today=t}render();setTimeout(hide,250);load()}else{load().then(()=>setTimeout(hide,150))}}
+async function bootSupabase(){try{if(window.JIM_DATA_READY)await window.JIM_DATA_READY;const ok=window.jimSupabase&&await window.jimSupabase.hasSession();
+if(!ok){setup(false);setTimeout(hide,500);return}show();const d=await supabaseApi('');D=d;view=cfg();LS.setItem('jim_data',JSON.stringify(D));render();status('Updated '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}));setTimeout(hide,250)}
+catch(e){setup(false);$('sErr').textContent=e.message||'Could not reach Supabase';setTimeout(hide,500)}}
+function start(){if(jimBackend()==='supabase'){bootSupabase();return}bootSheet()}
+const ready=window.JIM_DATA_READY;
+if(ready&&typeof ready.then==='function')Promise.race([ready,new Promise(r=>setTimeout(r,2000))]).then(start);else start();
 })();

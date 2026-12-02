@@ -50,13 +50,22 @@ svg text{fill:var(--mute);font-size:10px}
 </style></head><body>
 <div id="splash"><img src="icon-512.png" alt="JIM"><p>STAY LOCKED IN</p></div>
 <section id="setup"><img class="logo" src="icon-192.png" alt="" width="64" height="64"><h1>Connect JIM</h1>
+<div id="sheetConnect">
 <p>JIM reads from <b>your own</b> tracker sheet. Each person (and each phone) connects with their own Apps Script <b>/exec</b> link and their own secret token.</p>
 <ul class="steps"><li>Use the link and token from <b>your</b> copy of the sheet, the one you set with <code>setupToken</code>.</li>
 <li>Don’t use someone else’s link or token. You’d see and log into their data, not yours.</li>
 <li>Both are saved only on this phone. Nothing is sent anywhere except your own sheet.</li></ul>
-<p id="sCur" class="cur"></p>
 <label for="sUrl">Your web app link (/exec)</label><input id="sUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
 <label for="sKey">Your token</label><input id="sKey" type="text" placeholder="the secret phrase from your setupToken" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+</div>
+<div id="supaConnect" hidden>
+<p>This phone will use your Supabase project. Your Google Sheet is still there. Open this app with <code>?backend=sheet</code> on the end of the address to switch back.</p>
+<label for="sSupaUrl">Project URL</label><input id="sSupaUrl" type="url" placeholder="https://YOUR_PROJECT.supabase.co" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+<label for="sSupaKey">Publishable or anon key</label><input id="sSupaKey" type="text" placeholder="sb_publishable_… or the anon key" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+<label for="sEmail">Email</label><input id="sEmail" type="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
+<label for="sPass">Password</label><input id="sPass" type="password" autocomplete="current-password">
+</div>
+<p id="sCur" class="cur"></p>
 <button type="button" class="btn" id="sGo">Connect</button><p id="sErr" style="color:#ff8a8a"></p>
 <button type="button" class="ghost link" id="sCancel" style="display:none">Cancel, keep current connection</button>
 <p class="fine">Just looking? <a href="demo.html">Preview with sample data</a>.</p></section>
@@ -91,4 +100,6 @@ svg text{fill:var(--mute);font-size:10px}
 </section>
 <p style="text-align:center"><button type="button" class="ghost" style="width:auto;padding:0 14px;border-radius:12px;font-size:12px" id="reset">Change connection</button></p>
 </main>
+<script>window.JIM_DATA_READY=new Promise(function(resolve){window.JIM_DATA_RESOLVE=resolve});</script>
+<script type="module" src="src/data/install.js"></script>
 <script src="app.js"></script></body></html>
