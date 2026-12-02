@@ -10,10 +10,18 @@ let splitDay=WEEK[(new Date().getDay()+6)%7];
 (function persistBackendFlag(){if(DEMO)return;try{const q=new URLSearchParams(location.search).get('backend');if(q==='supabase'||q==='sheet')LS.setItem('jim_data_backend',q)}catch(e){}})();
 function jimBackend(){if(DEMO)return 'sheet';try{const stored=LS.getItem('jim_data_backend');if(stored==='supabase'||stored==='sheet')return stored}catch(e){}
 if(window.JIM_DATA_BACKEND==='supabase'||window.JIM_DATA_BACKEND==='sheet')return window.JIM_DATA_BACKEND;return 'sheet'}
+let supaEpoch=0;
+function projectRef(){try{return new URL(LS.getItem('jim_supabase_url')||'').hostname.split('.')[0]||'project'}catch(e){return 'project'}}
+function supaCacheKey(){return 'jim_data:supabase:'+projectRef()+':'+(window.JIM_SUPABASE_USER||'')}
+function saveData(d){if(jimBackend()==='supabase'){if(!window.JIM_SUPABASE_USER)return;LS.setItem(supaCacheKey(),JSON.stringify(d));return}LS.setItem('jim_data',JSON.stringify(d))}
+function clearSupaCache(){supaEpoch++;window.JIM_SUPABASE_USER='';D=null;splitData=null;try{for(let i=LS.length-1;i>=0;i--){const k=LS.key(i);if(k&&k.indexOf('jim_data:supabase:')===0)LS.removeItem(k)}}catch(e){}}
 const cfg=()=>jimBackend()==='supabase'?{url:'supabase',key:'session'}:{url:LS.getItem('jim_url'),key:LS.getItem('jim_key')};
 function paintConnect(){const supa=jimBackend()==='supabase',sheet=$('sheetConnect'),box=$('supaConnect');if(sheet)sheet.hidden=supa;if(box)box.hidden=!supa}
-async function supabaseApi(extra,c,signal){const ready=window.JIM_DATA_READY;if(ready&&typeof ready.then==='function'){await Promise.race([ready,new Promise((_,rej)=>setTimeout(()=>rej(new Error('Supabase took too long to load')),8000))])}
-if(!window.jimSupabaseApi)throw new Error((window.JIM_DATA_ERROR&&window.JIM_DATA_ERROR.message)||'Supabase is not ready');return window.jimSupabaseApi(extra,c,signal)}
+async function supabaseApi(extra,c,signal){const epoch=supaEpoch,user=window.JIM_SUPABASE_USER||'';const ready=window.JIM_DATA_READY;if(ready&&typeof ready.then==='function'){await Promise.race([ready,new Promise((_,rej)=>setTimeout(()=>rej(new Error('Supabase took too long to load')),8000))])}
+if(!window.jimSupabaseApi)throw new Error((window.JIM_DATA_ERROR&&window.JIM_DATA_ERROR.message)||'Supabase is not ready');
+const data=await window.jimSupabaseApi(extra,c,signal);
+if(epoch!==supaEpoch||(window.JIM_SUPABASE_USER||'')!==user)throw new Error('account-changed');
+return data}
 let view=cfg();
 const sameConn=(a,b)=>!!a&&!!b&&a.url===b.url&&a.key===b.key;
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -131,8 +139,8 @@ function setMode(next){mode=next;if(!D)return;render();if(mode==='split')loadSpl
 async function api(extra,c,signal){if(DEMO)throw new Error('Demo mode does not contact a sheet');
 if(jimBackend()==='supabase')return supabaseApi(extra,c,signal);c=c||cfg();const u=c.url+'?api=1&key='+encodeURIComponent(c.key)+(extra||'');
 const r=await fetch(u,{redirect:'follow',signal});const j=await r.json();if(!j.ok)throw new Error(j.error||'error');return j.data}
-async function load(){if(DEMO||!cfg().url)return;const mine=cfg();status('Updating…');try{const d=await api('',mine);if(!sameConn(mine,cfg()))return;D=d;view=mine;LS.setItem('jim_data',JSON.stringify(d));status('Updated '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}));render()}
-catch(e){if(!sameConn(mine,cfg()))return;status(jimBackend()==='supabase'?(e.message||'Could not load'):(e.message==='unauthorized'?'Token rejected – tap Change connection':'Offline – showing saved data'));}}
+async function load(){if(DEMO||!cfg().url)return;const mine=cfg();status('Updating…');try{const d=await api('',mine);if(!sameConn(mine,cfg()))return;D=d;view=mine;saveData(d);status('Updated '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}));render()}
+catch(e){if(e&&e.message==='account-changed')return;if(!sameConn(mine,cfg()))return;status(jimBackend()==='supabase'?(e.message||'Could not load'):(e.message==='unauthorized'?'Token rejected – tap Change connection':'Offline – showing saved data'));}}
 function hide(){const s=$('splash');s.style.opacity=0;setTimeout(()=>s.remove(),380)}
 function show(){$('setup').style.display='none';$('demoFail').style.display='none';$('app').style.display='block'}
 const mask=u=>{const m=/\/s\/([^/]+)\/exec/.exec(u||'');return m?'…/s/'+m[1].slice(0,4)+'…'+m[1].slice(-4)+'/exec':''};
@@ -146,8 +154,9 @@ if(!url||!key||!email||!password){$('sErr').textContent='Fill in the project URL
 if(window.JIM_DATA_READY){try{await window.JIM_DATA_READY}catch(e){}}
 if(!window.jimSupabase||!window.jimSupabase.signIn){$('sErr').textContent=(window.JIM_DATA_ERROR&&window.JIM_DATA_ERROR.message)||'Supabase did not load. Stay on the Google Sheet for now.';return}
 $('sErr').textContent='Signing in…';$('sGo').disabled=true;
-try{await window.jimSupabase.signIn({url:url,anonKey:key,email:email,password:password});$('sPass').value='';
-const d=await supabaseApi('');if(!d)throw new Error('No data came back');D=d;sel=null;view=cfg();LS.setItem('jim_data',JSON.stringify(D));show();render();status('Connected');$('sErr').textContent=''}
+try{supaEpoch++;const session=await window.jimSupabase.signIn({url:url,anonKey:key,email:email,password:password});$('sPass').value='';
+window.JIM_SUPABASE_USER=session&&session.user&&session.user.id||'';
+const d=await supabaseApi('');if(!d)throw new Error('No data came back');D=d;sel=null;view=cfg();saveData(d);show();render();status('Connected');$('sErr').textContent=''}
 catch(e){$('sErr').textContent=e.message||'Could not sign in'}
 finally{$('sGo').disabled=false}}
 $('sGo').onclick=async()=>{if(DEMO)return;if(jimBackend()==='supabase'){await connectSupabase();return}const c={url:$('sUrl').value.trim(),key:$('sKey').value.trim()};
@@ -161,7 +170,7 @@ catch(e){if(tryId!==connTry||e.name==='AbortError')return;$('sErr').textContent=
 finally{if(tryId===connTry)$('sGo').disabled=false}};
 $('sCancel').onclick=()=>{connTry++;if(connCtl){connCtl.abort();connCtl=null}$('sGo').disabled=false;show();render()};
 $('reset').onclick=()=>{if(DEMO){location.href=location.pathname;return}
-if(jimBackend()==='supabase'){const done=window.jimSupabase&&window.jimSupabase.signOut?window.jimSupabase.signOut():Promise.resolve();Promise.resolve(done).finally(()=>{splitData=null;splitErr='';splitMsg='';setup(true)});return}
+if(jimBackend()==='supabase'){const done=window.jimSupabase&&window.jimSupabase.signOut?window.jimSupabase.signOut():Promise.resolve();Promise.resolve(done).finally(()=>{clearSupaCache();splitErr='';splitMsg='';setup(true)});return}
 splitData=null;splitErr='';splitMsg='';setup(true)};
 $('prev').onclick=()=>{sel=shift(sel,-1);render()};$('next').onclick=()=>{if(sel<D.today){sel=shift(sel,1);render()}};
 $('ref').onclick=()=>{load();if(mode==='split')loadSplit()};
@@ -176,7 +185,7 @@ document.querySelectorAll('.qa button').forEach(b=>b.onclick=async()=>{const f=b
 if(DEMO){$('msg').textContent='Demo mode – nothing is saved';inp.value='';return}
 if(!sameConn(view,cfg())){$('msg').textContent='Connection changed. Reloading…';location.reload();return}
 const mine={url:view.url,key:view.key};
-$('msg').textContent='Saving…';try{const d=await api('&action=add&date='+sel+'&field='+f+'&value='+v,mine);if(!sameConn(mine,cfg())){location.reload();return}D=d;LS.setItem('jim_data',JSON.stringify(D));inp.value='';$('msg').textContent=f==='weight'?'Weight logged ✓':'Water added ✓';render()}catch(e){$('msg').textContent='Could not save: '+e.message}});
+$('msg').textContent='Saving…';try{const d=await api('&action=add&date='+sel+'&field='+f+'&value='+v,mine);if(!sameConn(mine,cfg())){location.reload();return}D=d;saveData(d);inp.value='';$('msg').textContent=f==='weight'?'Weight logged ✓':'Water added ✓';render()}catch(e){if(e&&e.message==='account-changed')return;$('msg').textContent='Could not save: '+e.message}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){load();if(mode==='split'&&!DEMO)loadSplit()}});setInterval(()=>{if(!document.hidden){load();if(mode==='split'&&!DEMO)loadSplit()}},60000);
 addEventListener('storage',e=>{if(DEMO)return;if(e.key==='jim_url'||e.key==='jim_key')location.reload()});
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
@@ -187,9 +196,11 @@ if(window.JIM_DEMO)go();else{const sc=document.createElement('script');sc.src='d
 function bootSheet(){const cached=LS.getItem('jim_data');
 if(!cfg().url){setup(false);setTimeout(hide,500);return}
 show();if(cached){view=cfg();D=JSON.parse(cached);const t=iso(new Date());if(D.today!==t){D.today=t}render();setTimeout(hide,250);load()}else{load().then(()=>setTimeout(hide,150))}}
-async function bootSupabase(){try{if(window.JIM_DATA_READY)await window.JIM_DATA_READY;const ok=window.jimSupabase&&await window.jimSupabase.hasSession();
-if(!ok){setup(false);setTimeout(hide,500);return}show();const d=await supabaseApi('');D=d;view=cfg();LS.setItem('jim_data',JSON.stringify(D));render();status('Updated '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}));setTimeout(hide,250)}
-catch(e){setup(false);$('sErr').textContent=e.message||'Could not reach Supabase';setTimeout(hide,500)}}
+async function bootSupabase(){try{if(window.JIM_DATA_READY)await window.JIM_DATA_READY;const uid=window.jimSupabase&&window.jimSupabase.userId?await window.jimSupabase.userId():'';
+window.JIM_SUPABASE_USER=uid||'';if(!uid){setup(false);setTimeout(hide,500);return}show();
+const cached=LS.getItem(supaCacheKey());if(cached){try{D=JSON.parse(cached);view=cfg();render()}catch(e){}}
+const epoch=supaEpoch;const d=await supabaseApi('');if(epoch!==supaEpoch)return;D=d;view=cfg();saveData(d);render();status('Updated '+new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}));setTimeout(hide,250)}
+catch(e){if(e&&e.message==='account-changed')return;setup(false);$('sErr').textContent=e.message||'Could not reach Supabase';setTimeout(hide,500)}}
 function start(){if(jimBackend()==='supabase'){bootSupabase();return}bootSheet()}
 const ready=window.JIM_DATA_READY;
 if(ready&&typeof ready.then==='function')Promise.race([ready,new Promise(r=>setTimeout(r,2000))]).then(start);else start();

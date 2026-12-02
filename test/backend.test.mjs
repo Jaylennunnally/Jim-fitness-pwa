@@ -54,6 +54,8 @@ test('the published app still contains the sheet client and the demo guard', () 
   assert.match(app, /Demo mode does not contact a sheet/);
   assert.match(app, /script\.google\.com/);
   assert.match(app, /jimBackend\(\)==='supabase'/);
+  assert.match(app, /jim_data:supabase:/);
+  assert.match(app, /account-changed/);
   assert.match(html, /id="sheetConnect"/);
   assert.match(html, /id="supaConnect" hidden/);
   assert.match(html, /src="src\/data\/install\.js"/);

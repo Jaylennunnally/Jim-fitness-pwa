@@ -32,7 +32,8 @@ async function install() {
   window.jimSupabase = {
     signIn: mod.signIn,
     signOut: mod.signOut,
-    hasSession: mod.hasSession
+    hasSession: mod.hasSession,
+    userId: mod.userId
   };
   window.jimSupabaseApi = (extra, _conn, signal) => mod.query(extra, { signal });
 }

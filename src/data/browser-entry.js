@@ -63,6 +63,14 @@ export async function signOut() {
   client = null;
 }
 
+export async function userId() {
+  const current = getClient();
+  if (!current) return '';
+  const { data, error } = await current.auth.getSession();
+  if (error || !data.session || !data.session.user) return '';
+  return data.session.user.id;
+}
+
 export async function hasSession() {
   const current = getClient();
   if (!current) return false;

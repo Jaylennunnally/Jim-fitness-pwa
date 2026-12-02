@@ -52,6 +52,7 @@ function memoryClient() {
       const api = {
         select() { state.op = 'select'; return api; },
         eq(column, value) { state.filters.push(row => row[column] === value); return api; },
+        order() { return api; },
         in(column, values) { state.filters.push(row => values.includes(row[column])); return api; },
         range(start, end) { state.range = [start, end]; return api; },
         delete() { state.op = 'delete'; return api; },
@@ -76,7 +77,7 @@ function memoryClient() {
   };
 }
 
-test('commit reuses ids and drops sheet rows that disappeared', async () => {
+test('re-import keeps ids, skips newer rows, and does not delete history', async () => {
   const plan = mapApi(JSON.parse(readFileSync(fixture, 'utf8')), { onDate: '2026-12-02' });
   const client = memoryClient();
   const userId = '11111111-1111-4111-8111-111111111111';
@@ -95,13 +96,19 @@ test('commit reuses ids and drops sheet rows that disappeared', async () => {
   await writePlan(client, plan, userId);
   assert.equal(client.db.meal_entries.find(row => row.name === 'Oats').id, firstMeal);
   assert.equal(client.db.meal_entries.some(row => row.id === 'app-meal'), true);
+  const oatsFood = client.db.foods.find(row => row.id === firstFood);
+  oatsFood.name = 'Oats edited in the app';
+  oatsFood.last_imported_at = '2026-12-01T00:00:00.000Z';
+  oatsFood.updated_at = '2026-12-02T00:00:00.000Z';
+  await writePlan(client, plan, userId);
+  assert.equal(client.db.foods.find(row => row.id === firstFood).name, 'Oats edited in the app');
   const trimmed = {
     ...plan,
     mealEntries: plan.mealEntries.filter(row => row.name !== 'Oats'),
     foods: plan.foods.filter(row => row.name !== 'Oats')
   };
   await writePlan(client, trimmed, userId);
-  assert.equal(client.db.meal_entries.some(row => row.name === 'Oats'), false);
+  assert.equal(client.db.meal_entries.some(row => row.name === 'Oats'), true);
   assert.equal(client.db.meal_entries.some(row => row.id === 'app-meal'), true);
   assert.equal(client.db.profiles[0].id, userId);
 });

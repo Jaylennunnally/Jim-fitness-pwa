@@ -100,6 +100,7 @@ export function parseAction(extra) {
     date: params.get('date'),
     field: params.get('field'),
     value: params.get('value'),
+    mutation: params.get('mutation') || '',
     sheet: params.get('sheet') || '',
     row: params.get('row'),
     col: params.get('col') || '',
@@ -164,8 +165,24 @@ function emptyPlan() {
     extraBlocks: [],
     extraItems: [],
     extraChecks: [],
-    warnings: []
+    warnings: [],
+    duplicates: [],
+    notes: []
   };
+}
+
+export const LB_PER_KG = 2.2046226218;
+
+export function lbToKg(pounds) {
+  if (pounds == null || pounds === '') return null;
+  const n = Number(pounds);
+  return Number.isFinite(n) ? round3(n / LB_PER_KG) : null;
+}
+
+export function kgToLb(kg) {
+  if (kg == null || kg === '') return null;
+  const n = Number(kg);
+  return Number.isFinite(n) ? round3(n * LB_PER_KG) : null;
 }
 
 export function mapDashboard(dashboard, { onDate } = {}) {
@@ -196,27 +213,31 @@ export function mapDashboard(dashboard, { onDate } = {}) {
       carbs: perServing(carbs, servings),
       fat: perServing(fat, servings)
     };
-    const foodKey = ['food', normText(name), normText(brand), per.calories, per.protein, per.carbs, per.fat].join('|');
-    if (!foods.has(foodKey)) {
-      foods.set(foodKey, {
-        legacy_key: foodKey,
+    const recipe = [normText(name), normText(brand), per.calories, per.protein, per.carbs, per.fat].join('|');
+    if (!foods.has(recipe)) {
+      foods.set(recipe, {
+        legacy_key: 'food|' + index,
         name,
         brand,
         serving_label: '1 serving',
+        serving_qty: 1,
+        serving_unit: 'serving',
         calories: per.calories,
         protein: per.protein,
         carbs: per.carbs,
         fat: per.fat
       });
     }
+    const foodKey = foods.get(recipe).legacy_key;
     const mealSlot = String(cell(row, 'meal', 'meal_slot') || 'Other').trim() || 'Other';
-    const base = ['meal', eatenOn, normText(mealSlot), normText(name), normText(brand), servings, calories, protein, carbs, fat].join('|');
+    const base = [eatenOn, normText(mealSlot), recipe].join('|');
     const occurrence = (mealSeen.get(base) || 0) + 1;
     mealSeen.set(base, occurrence);
+    if (occurrence > 1) plan.duplicates.push({ date: eatenOn, meal: mealSlot, name });
     const sourceText = String(cell(row, 'source') || '').trim().toLowerCase();
     const source = sourceText === 'app' || sourceText === 'ai' || sourceText === 'import' ? sourceText : 'import';
     plan.mealEntries.push({
-      legacy_key: base + '|' + occurrence,
+      legacy_key: 'meal|' + index,
       eaten_on: eatenOn,
       meal_slot: mealSlot,
       food_legacy_key: foodKey,
@@ -255,15 +276,18 @@ export function mapDashboard(dashboard, { onDate } = {}) {
   const carbs = asNumber(cell(goals, 'carbs', 'c'));
   const fat = asNumber(cell(goals, 'fat', 'f'));
   if (calories != null || protein != null || carbs != null || fat != null) {
-    const effective = earliest || onDate || localToday();
-    plan.macroTargets.push({
-      legacy_key: 'goals|' + effective,
-      effective_date: effective,
-      calories: calories || 0,
-      protein: protein || 0,
-      carbs: carbs || 0,
-      fat: fat || 0
-    });
+    if (!earliest) {
+      plan.warnings.push('Goals were found, but no meal had a date, so no effective date was stored.');
+    } else {
+      plan.macroTargets.push({
+        legacy_key: 'goals|' + earliest,
+        effective_date: earliest,
+        calories: calories || 0,
+        protein: protein || 0,
+        carbs: carbs || 0,
+        fat: fat || 0
+      });
+    }
   } else {
     plan.warnings.push('No calorie or macro goals were found.');
   }
@@ -274,8 +298,9 @@ export function mapSplit(split, { onDate } = {}) {
   const plan = emptyPlan();
   const data = split || {};
   const plans = data.plans || {};
-  const today = onDate || localToday();
+  const recordChecks = typeof onDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(onDate);
   let activeAssigned = false;
+  let sawDone = false;
 
   for (const mode of ['semester', 'break']) {
     const block = plans[mode];
@@ -293,13 +318,15 @@ export function mapSplit(split, { onDate } = {}) {
       is_active: isActive,
       banner: String(block.banner || '')
     });
-    const workoutKey = 'wk|' + mode + '|' + today;
-    plan.workoutLogs.push({
-      legacy_key: workoutKey,
-      split_legacy_key: splitKey,
-      workout_date: today,
-      note: 'Imported checkbox state from the sheet'
-    });
+    const workoutKey = recordChecks ? 'wk|' + mode + '|' + onDate : '';
+    if (recordChecks) {
+      plan.workoutLogs.push({
+        legacy_key: workoutKey,
+        split_legacy_key: splitKey,
+        workout_date: onDate,
+        note: 'Imported checkbox state from the sheet'
+      });
+    }
     const days = groupPlanRows(block.rows || []);
     days.forEach((day, dayIndex) => {
       const weekday = weekdayNumber(day.day);
@@ -314,7 +341,8 @@ export function mapSplit(split, { onDate } = {}) {
       day.exercises.forEach((exercise, exerciseIndex) => {
         const name = String(exercise.name || '').trim();
         const parsed = parseSetsReps(exercise.sets);
-        const exerciseKey = ['ex', mode, weekday || day.day, exerciseIndex, normText(name)].join('|');
+        const exerciseKey = ['ex', mode, weekday || day.day, exerciseIndex].join('|');
+        if (asDone(exercise.done)) sawDone = true;
         plan.exercises.push({
           legacy_key: exerciseKey,
           split_day_legacy_key: dayKey,
@@ -328,22 +356,27 @@ export function mapSplit(split, { onDate } = {}) {
           number_label: exercise.n == null ? '' : String(exercise.n),
           sort_order: exerciseIndex
         });
-        plan.exerciseLogs.push({
-          legacy_key: 'log|' + exerciseKey + '|' + today,
-          workout_legacy_key: workoutKey,
-          exercise_legacy_key: exerciseKey,
-          completed: asDone(exercise.done),
-          weight_done: asNumber(exercise.weight_done),
-          reps_done: exercise.reps_done == null ? null : String(exercise.reps_done)
-        });
+        if (recordChecks) {
+          plan.exerciseLogs.push({
+            legacy_key: 'log|' + exerciseKey + '|' + onDate,
+            workout_legacy_key: workoutKey,
+            exercise_legacy_key: exerciseKey,
+            completed: asDone(exercise.done),
+            weight_done: asNumber(exercise.weight_done),
+            reps_done: exercise.reps_done == null ? null : String(exercise.reps_done)
+          });
+        }
       });
     });
+  }
+  if (!recordChecks && sawDone) {
+    plan.notes.push('Checkbox state was not copied. The sheet does not date those checks. Pass --date YYYY-MM-DD to store them on that day.');
   }
 
   const extras = data.extras || {};
   const banner = String(extras.banner || '');
   (extras.blocks || []).forEach((block, blockIndex) => {
-    const blockKey = 'block|' + blockIndex + '|' + normText(block.title);
+    const blockKey = 'block|' + blockIndex;
     plan.extraBlocks.push({
       legacy_key: blockKey,
       title: String(block.title || ''),
@@ -354,7 +387,7 @@ export function mapSplit(split, { onDate } = {}) {
     (block.items || []).forEach((item, itemIndex) => {
       const name = String(item.name || '').trim();
       if (!name) return;
-      const itemKey = 'item|' + blockKey + '|' + itemIndex + '|' + normText(name);
+      const itemKey = 'item|' + blockKey + '|' + itemIndex;
       plan.extraItems.push({
         legacy_key: itemKey,
         block_legacy_key: blockKey,
@@ -395,10 +428,78 @@ export function mapApi(bundle, opts = {}) {
   return mergePlans(mapDashboard(source.dashboard, opts), mapSplit(source.split, opts));
 }
 
+export function isNewerImport(row) {
+  if (!row || !row.updated_at || !row.last_imported_at) return false;
+  return String(row.updated_at) > String(row.last_imported_at);
+}
+
+export function importDiff(existing, plan, { prune = false } = {}) {
+  const tables = {
+    macroTargets: 'macro_targets',
+    foods: 'foods',
+    mealEntries: 'meal_entries',
+    dailyLogs: 'daily_logs',
+    splits: 'splits',
+    splitDays: 'split_days',
+    exercises: 'exercises',
+    workoutLogs: 'workout_logs',
+    exerciseLogs: 'exercise_logs',
+    extraBlocks: 'extra_blocks',
+    extraItems: 'extra_items',
+    extraChecks: 'extra_checks'
+  };
+  const diff = {};
+  for (const [planKey, table] of Object.entries(tables)) {
+    const rows = (plan && plan[planKey]) || [];
+    const have = new Map();
+    for (const row of (existing && existing[table]) || []) {
+      if (row.legacy_key) have.set(row.legacy_key, row);
+    }
+    let create = 0;
+    let update = 0;
+    let skip = 0;
+    const seen = new Set();
+    for (const row of rows) {
+      seen.add(row.legacy_key);
+      const prev = have.get(row.legacy_key);
+      if (!prev) create += 1;
+      else if (isNewerImport(prev)) skip += 1;
+      else update += 1;
+    }
+    let pruneCount = 0;
+    if (prune) {
+      for (const row of have.values()) {
+        if (!seen.has(row.legacy_key) && row.last_imported_at && !isNewerImport(row)) pruneCount += 1;
+      }
+    }
+    diff[table] = { create, update, skip, prune: pruneCount };
+  }
+  return diff;
+}
+
+export function assertCommittable(plan, { allowWarnings = false } = {}) {
+  const warnings = (plan && plan.warnings) || [];
+  if (warnings.length && !allowWarnings) {
+    const error = new Error('Commit aborted because the source has warnings:\n- ' + warnings.join('\n- '));
+    error.exitCode = 1;
+    throw error;
+  }
+  const missing = [];
+  if (!plan.mealEntries.length) missing.push('meals');
+  if (!plan.foods.length) missing.push('foods');
+  if (!plan.macroTargets.length) missing.push('macro targets');
+  if (missing.length) {
+    const error = new Error('Commit aborted. The source has no ' + missing.join(', ') + '. Nothing was written.');
+    error.exitCode = 1;
+    throw error;
+  }
+}
+
 export function countPlan(plan) {
   const counts = {};
   for (const [key, value] of Object.entries(plan || {})) {
     if (key === 'warnings') continue;
+    if (key === 'duplicates' || key === 'notes') continue;
     counts[key] = Array.isArray(value) ? value.length : 0;
   }
   return counts;
@@ -435,11 +536,16 @@ export function toDashboard(rows, today = localToday()) {
       c: Number(row.carbs != null ? row.carbs : row.c) || 0,
       f: Number(row.fat != null ? row.fat : row.f) || 0
     })),
-    daily: daily.map(row => ({
-      date: row.log_date || row.date,
-      weight: row.weight_lb == null ? row.weight : Number(row.weight_lb),
-      water: row.water_l == null ? row.water : Number(row.water_l)
-    })).filter(row => row.date)
+    daily: daily.map(row => {
+      const weight = row.weight_kg != null && row.weight_kg !== ''
+        ? kgToLb(row.weight_kg)
+        : (row.weight_lb == null ? row.weight : Number(row.weight_lb));
+      return {
+        date: row.log_date || row.date,
+        weight,
+        water: row.water_l == null ? row.water : Number(row.water_l)
+      };
+    }).filter(row => row.date)
   };
 }
 

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const sql = readFileSync(new URL('../supabase/migrations/0001_init.sql', import.meta.url), 'utf8');
+const sql = readFileSync(new URL('../supabase/migrations/0001_init.sql', import.meta.url), 'utf8')
+  + '\n'
+  + readFileSync(new URL('../supabase/migrations/0002_security_and_history.sql', import.meta.url), 'utf8');
 const required = [
   'profiles',
   'macro_targets',
@@ -35,6 +37,15 @@ test('every table has a uuid primary key, timestamps, and row level security', (
   assert.match(sql, /enabled boolean not null default true/);
   assert.match(sql, /references auth\.users/);
   assert.match(sql, /revoke all on function public\.handle_new_user/);
+  assert.match(sql, /create table if not exists public\.audit_log/);
+  assert.match(sql, /create table if not exists public\.set_logs/);
+  assert.match(sql, /on delete set null \(exercise_id\)/);
+  assert.match(sql, /on delete set null \(split_id\)/);
+  assert.match(sql, /set search_path = ''/);
+  assert.match(sql, /revoke all on table/);
+  assert.match(sql, /client_mutation_id/);
+  assert.match(sql, /force row level security/);
+  assert.doesNotMatch(sql, /service_role['"]?\s*[:=]\s*['"]eyJ/);
   assert.doesNotMatch(sql, /eyJ[A-Za-z0-9_-]{10,}/);
   assert.doesNotMatch(sql, /sb_secret_[A-Za-z0-9]/);
   assert.doesNotMatch(sql, /sb_publishable_[A-Za-z0-9]/);

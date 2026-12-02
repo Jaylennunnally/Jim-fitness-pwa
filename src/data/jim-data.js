@@ -21143,6 +21143,7 @@ function parseAction(extra) {
     date: params.get("date"),
     field: params.get("field"),
     value: params.get("value"),
+    mutation: params.get("mutation") || "",
     sheet: params.get("sheet") || "",
     row: params.get("row"),
     col: params.get("col") || "",
@@ -21166,6 +21167,17 @@ function nextDaily(existing, field, value) {
   if (field === "weight") return { weight_lb: amount, water_l: water };
   if (field === "water") return { weight_lb: weight, water_l: round3(Number(water || 0) + amount) };
   throw new Error("unknown field");
+}
+var LB_PER_KG = 2.2046226218;
+function lbToKg(pounds) {
+  if (pounds == null || pounds === "") return null;
+  const n = Number(pounds);
+  return Number.isFinite(n) ? round3(n / LB_PER_KG) : null;
+}
+function kgToLb(kg) {
+  if (kg == null || kg === "") return null;
+  const n = Number(kg);
+  return Number.isFinite(n) ? round3(n * LB_PER_KG) : null;
 }
 function goalFor(targets, today) {
   const rows = (targets || []).filter((row) => row && row.effective_date);
@@ -21195,11 +21207,14 @@ function toDashboard(rows, today = localToday()) {
       c: Number(row.carbs != null ? row.carbs : row.c) || 0,
       f: Number(row.fat != null ? row.fat : row.f) || 0
     })),
-    daily: daily.map((row) => ({
-      date: row.log_date || row.date,
-      weight: row.weight_lb == null ? row.weight : Number(row.weight_lb),
-      water: row.water_l == null ? row.water : Number(row.water_l)
-    })).filter((row) => row.date)
+    daily: daily.map((row) => {
+      const weight = row.weight_kg != null && row.weight_kg !== "" ? kgToLb(row.weight_kg) : row.weight_lb == null ? row.weight : Number(row.weight_lb);
+      return {
+        date: row.log_date || row.date,
+        weight,
+        water: row.water_l == null ? row.water : Number(row.water_l)
+      };
+    }).filter((row) => row.date)
   };
 }
 function latestCompleted(logs) {
@@ -21308,7 +21323,7 @@ function createRepository(supabase, { today = localToday } = {}) {
     const [targets, meals, daily] = await Promise.all([
       selectAll(() => supabase.from("macro_targets").select("effective_date, calories, protein, carbs, fat").order("effective_date", { ascending: true })),
       selectAll(() => supabase.from("meal_entries").select("eaten_on, meal_slot, name, brand, servings, calories, protein, carbs, fat").order("eaten_on", { ascending: true })),
-      selectAll(() => supabase.from("daily_logs").select("log_date, weight_lb, water_l").order("log_date", { ascending: true }))
+      selectAll(() => supabase.from("daily_logs").select("log_date, weight_lb, weight_kg, water_l").order("log_date", { ascending: true }))
     ]);
     return toDashboard({ targets, meals, daily }, day);
   }
@@ -21319,10 +21334,21 @@ function createRepository(supabase, { today = localToday } = {}) {
     const { data: existing, error: readError } = await supabase.from("daily_logs").select("weight_lb, water_l").eq("log_date", date).maybeSingle();
     throwIf(readError);
     const next = nextDaily(existing, action.field, action.value);
+    if (action.field === "water" && action.mutation) {
+      const { error: waterError } = await supabase.from("hydration_entries").insert({
+        user_id: user.id,
+        logged_on: date,
+        amount_ml: Math.round(Number(action.value) * 1e3),
+        client_mutation_id: action.mutation
+      });
+      if (waterError && waterError.code === "23505") return dashboard();
+      throwIf(waterError);
+    }
     const { error } = await supabase.from("daily_logs").upsert({
       user_id: user.id,
       log_date: date,
       weight_lb: next.weight_lb,
+      weight_kg: lbToKg(next.weight_lb),
       water_l: next.water_l
     }, { onConflict: "user_id,log_date" });
     throwIf(error);
@@ -21330,7 +21356,7 @@ function createRepository(supabase, { today = localToday } = {}) {
   }
   async function split() {
     const [splits, days, exercises, workouts, logs, blocks, items, checks] = await Promise.all([
-      selectAll(() => supabase.from("splits").select("id, mode, banner, name, is_active").order("mode")),
+      selectAll(() => supabase.from("splits").select("id, mode, banner, name, is_active").is("archived_at", null).order("name")),
       selectAll(() => supabase.from("split_days").select("id, split_id, weekday, sort_order, title, legacy_key").order("sort_order")),
       selectAll(() => supabase.from("exercises").select("id, split_day_id, name, sets_label, rest, notes, number_label, sort_order").order("sort_order")),
       selectAll(() => supabase.from("workout_logs").select("id, workout_date").order("workout_date")),
@@ -21339,13 +21365,14 @@ function createRepository(supabase, { today = localToday } = {}) {
       selectAll(() => supabase.from("extra_items").select("id, block_id, name, meta, note, sort_order, legacy_key").order("sort_order")),
       selectAll(() => supabase.from("extra_checks").select("item_id, weekday, done"))
     ]);
+    const day = today();
     const workoutDate = new Map(workouts.map((row) => [row.id, row.workout_date]));
     const exerciseLogs = logs.map((row) => ({
       exercise_id: row.exercise_id,
       completed: row.completed,
       updated_at: row.updated_at,
       workout_date: workoutDate.get(row.workout_log_id) || ""
-    }));
+    })).filter((row) => row.workout_date === day);
     return toSplitPayload({
       splits,
       splitDays: days,
@@ -21361,8 +21388,9 @@ function createRepository(supabase, { today = localToday } = {}) {
     const mode = action.sheet === "Break Split" ? "break" : "semester";
     const { group: weekday, index: sortOrder } = parseSyntheticRow(action.row);
     if (!weekday) throw new Error("bad row");
-    const { data: split2, error: splitError } = await supabase.from("splits").select("id").eq("mode", mode).maybeSingle();
+    const { data: splitRows, error: splitError } = await supabase.from("splits").select("id").eq("mode", mode).is("archived_at", null).order("is_active", { ascending: false }).limit(1);
     throwIf(splitError);
+    const split2 = splitRows && splitRows[0];
     if (!split2) throw new Error("unknown sheet");
     const { data: day, error: dayError } = await supabase.from("split_days").select("id").eq("split_id", split2.id).eq("weekday", weekday).maybeSingle();
     throwIf(dayError);
@@ -21374,20 +21402,36 @@ function createRepository(supabase, { today = localToday } = {}) {
       throw new Error("That row changed in the sheet. Refresh and try again.");
     }
     const dayKey = today();
-    const { data: workout, error: workoutError } = await supabase.from("workout_logs").upsert({
-      user_id: user.id,
-      split_id: split2.id,
-      workout_date: dayKey,
-      note: ""
-    }, { onConflict: "user_id,split_id,workout_date" }).select("id").single();
-    throwIf(workoutError);
+    const { data: existingWorkouts, error: findError } = await supabase.from("workout_logs").select("id").eq("split_id", split2.id).eq("workout_date", dayKey).order("created_at", { ascending: true }).limit(1);
+    throwIf(findError);
+    let workoutId = existingWorkouts && existingWorkouts[0] && existingWorkouts[0].id;
+    if (!workoutId) {
+      const { data: workout, error: workoutError } = await supabase.from("workout_logs").insert({
+        user_id: user.id,
+        split_id: split2.id,
+        workout_date: dayKey,
+        note: ""
+      }).select("id").single();
+      throwIf(workoutError);
+      workoutId = workout.id;
+    }
     const { error: logError } = await supabase.from("exercise_logs").upsert({
       user_id: user.id,
-      workout_log_id: workout.id,
+      workout_log_id: workoutId,
       exercise_id: exercise.id,
+      exercise_name: exercise.name,
       completed
     }, { onConflict: "workout_log_id,exercise_id" });
     throwIf(logError);
+    const { error: setError } = await supabase.from("set_logs").upsert({
+      user_id: user.id,
+      workout_log_id: workoutId,
+      exercise_id: exercise.id,
+      exercise_name: exercise.name,
+      set_no: 1,
+      completed
+    }, { onConflict: "workout_log_id,exercise_id,set_no" });
+    throwIf(setError);
   }
   async function setExtraDone(action, completed) {
     const user = await requireUser();
@@ -21438,7 +21482,7 @@ function createRepository(supabase, { today = localToday } = {}) {
   async function logMeal(entry) {
     const user = await requireUser();
     const source = entry.source === "ai" || entry.source === "import" ? entry.source : "app";
-    const { data, error } = await supabase.from("meal_entries").insert({
+    const row = {
       user_id: user.id,
       eaten_on: entry.date,
       meal_slot: entry.meal || "Other",
@@ -21450,8 +21494,11 @@ function createRepository(supabase, { today = localToday } = {}) {
       protein: entry.protein || 0,
       carbs: entry.carbs || 0,
       fat: entry.fat || 0,
-      source
-    }).select("id").single();
+      source,
+      client_mutation_id: entry.clientMutationId || null
+    };
+    const query2 = entry.clientMutationId ? supabase.from("meal_entries").upsert(row, { onConflict: "user_id,client_mutation_id" }) : supabase.from("meal_entries").insert(row);
+    const { data, error } = await query2.select("id").single();
     throwIf(error);
     return data;
   }
@@ -21520,6 +21567,13 @@ async function signOut() {
   if (client) await client.auth.signOut();
   client = null;
 }
+async function userId() {
+  const current = getClient();
+  if (!current) return "";
+  const { data, error } = await current.auth.getSession();
+  if (error || !data.session || !data.session.user) return "";
+  return data.session.user.id;
+}
 async function hasSession2() {
   const current = getClient();
   if (!current) return false;
@@ -21537,5 +21591,6 @@ export {
   query,
   readConfig,
   signIn,
-  signOut
+  signOut,
+  userId
 };

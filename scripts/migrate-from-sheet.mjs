@@ -16,10 +16,12 @@ import { basename, resolve } from 'node:path';
 import { createSupabaseClient } from '../src/data/supabaseClient.js';
 import { scrub } from '../src/data/keys.js';
 import {
+  assertCommittable,
   countPlan,
   csvFilesToApi,
   fileKey,
-  localToday,
+  importDiff,
+  isNewerImport,
   mapApi,
   parseCsv
 } from '../src/data/mapSheet.js';
@@ -44,7 +46,7 @@ function loadDotEnv(file = '.env') {
 }
 
 export function parseArgs(argv) {
-  const args = { commit: false, fixture: '', csv: '', userId: '', date: '' };
+  const args = { commit: false, fixture: '', csv: '', userId: '', date: '', prune: false, force: false, allowWarnings: false, rollback: '' };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (token === '--commit') args.commit = true;
@@ -54,6 +56,10 @@ export function parseArgs(argv) {
     else if (token === '--csv') args.csv = argv[++i] || '';
     else if (token === '--user-id') args.userId = argv[++i] || '';
     else if (token === '--date') args.date = argv[++i] || '';
+    else if (token === '--prune') args.prune = true;
+    else if (token === '--force') args.force = true;
+    else if (token === '--allow-warnings') args.allowWarnings = true;
+    else if (token === '--rollback') args.rollback = argv[++i] || '';
     else throw Object.assign(new Error('Unknown argument: ' + token), { exitCode: 1 });
   }
   return args;
@@ -65,6 +71,12 @@ function helpText() {
     '',
     '  node scripts/migrate-from-sheet.mjs [--fixture file] [--csv dir] [--date YYYY-MM-DD]',
     '  node scripts/migrate-from-sheet.mjs --commit --user-id <auth user uuid>',
+    '  node scripts/migrate-from-sheet.mjs --rollback <batch-id>',
+    '',
+    'Commit writes nothing when the source has warnings, or when meals, foods, or goals are missing.',
+    '--prune is the only way a re-import removes sheet rows. It still keeps rows you edited in Supabase.',
+    '--force is required when this account already has rows that did not come from an import.',
+    '--date stores the sheet checkboxes on that day. Without it, checks are not copied.',
     '',
     'Environment (put them in .env, which is not committed):',
     '  JIM_SHEET_URL                 Apps Script /exec link',
@@ -149,13 +161,16 @@ function assertDate(value) {
 
 async function selectLegacy(client, table, userId) {
   const pageSize = 1000;
-  const columns = table === 'daily_logs' ? 'id, legacy_key, log_date' : 'id, legacy_key';
+    const columns = table === 'daily_logs'
+      ? 'id, legacy_key, log_date, updated_at, last_imported_at'
+      : 'id, legacy_key, updated_at, last_imported_at';
   const rows = [];
   for (let from = 0; ; from += pageSize) {
     const { data, error } = await client
       .from(table)
       .select(columns)
       .eq('user_id', userId)
+      .order('id', { ascending: true })
       .range(from, from + pageSize - 1);
     if (error) throw new Error(table + ': ' + error.message);
     const batch = data || [];
@@ -188,7 +203,7 @@ async function upsertAll(client, table, rows) {
 async function deleteStale(client, table, userId, keepIds) {
   const existing = await selectLegacy(client, table, userId);
   const stale = existing
-    .filter(row => row.legacy_key && !keepIds.has(row.id))
+    .filter(row => row.legacy_key && !keepIds.has(row.id) && !isNewerImport(row))
     .map(row => row.id);
   const size = 200;
   for (let i = 0; i < stale.length; i += size) {
@@ -215,6 +230,7 @@ function remember(rows, existing, userId, options = {}) {
     const id = found ? found.id : crypto.randomUUID();
     keep.add(id);
     idByKey.set(row.legacy_key, id);
+    if (found && isNewerImport(found)) continue;
     const linked = options.link ? options.link(row) : {};
     for (const key of options.required || []) {
       if (!linked[key]) throw new Error('Could not link ' + key + ' for ' + row.legacy_key);
@@ -224,7 +240,7 @@ function remember(rows, existing, userId, options = {}) {
   return { rows: out, keep, idByKey };
 }
 
-export async function writePlan(client, plan, userId) {
+export async function writePlan(client, plan, userId, { prune = false } = {}) {
   const { error: profileError } = await client.from('profiles').upsert({ id: userId }, { onConflict: 'id' });
   if (profileError) throw new Error(friendlyFk(profileError.message));
 
@@ -289,6 +305,7 @@ export async function writePlan(client, plan, userId) {
   ];
   for (const [table, batch] of written) await upsertAll(client, table, batch.rows);
 
+  if (!prune) return;
   const staleOrder = [
     'exercise_logs', 'extra_checks', 'workout_logs', 'exercises', 'extra_items',
     'split_days', 'meal_entries', 'foods', 'daily_logs', 'macro_targets', 'extra_blocks', 'splits'
@@ -333,41 +350,75 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     console.log(helpText());
     return { exitCode: 0 };
   }
-  const onDate = args.date || env.JIM_IMPORT_DATE || localToday();
-  assertDate(onDate);
+  const explicitDate = args.date || env.JIM_IMPORT_DATE || '';
+  if (explicitDate) assertDate(explicitDate);
   const userId = args.userId || env.JIM_USER_ID || '';
-  if (args.commit) {
-    if (userId && userId !== '00000000-0000-0000-0000-000000000000') assertUuid(userId);
-    else throw Object.assign(new Error('Pass JIM_USER_ID (Authentication → Users → UID) before --commit.'), { exitCode: 1 });
-    if (!env.SUPABASE_URL) throw Object.assign(new Error('Set SUPABASE_URL in .env before --commit.'), { exitCode: 1 });
-    const secret = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!secret) throw Object.assign(new Error('Set SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) in .env before --commit.'), { exitCode: 1 });
+  const realUser = userId && userId !== '00000000-0000-0000-0000-000000000000' ? userId : '';
+  const secret = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (args.rollback || args.commit) {
+    if (!realUser) throw Object.assign(new Error('Pass JIM_USER_ID (Authentication → Users → UID) before writing.'), { exitCode: 1 });
+    assertUuid(realUser);
+    if (!env.SUPABASE_URL) throw Object.assign(new Error('Set SUPABASE_URL in .env before writing.'), { exitCode: 1 });
+    if (!secret) throw Object.assign(new Error('Set SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) in .env before writing.'), { exitCode: 1 });
   }
-  const loaded = await loadBundle(args, env);
-  const plan = mapApi(loaded.bundle, { onDate });
+  if (args.rollback) {
+    const client = createSupabaseClient(env.SUPABASE_URL, secret, { role: 'secret' });
+    const { data, error } = await client.rpc('rollback_import', { p_batch: args.rollback });
+    if (error) throw Object.assign(new Error(scrub(error.message, [secret, env.JIM_SHEET_KEY])), { exitCode: 2 });
+    console.log(JSON.stringify({ rolledBack: args.rollback, result: data }, null, 2));
+    return { rolledBack: args.rollback, result: data };
+  }
+  let loaded;
+  try {
+    loaded = await loadBundle(args, env);
+  } catch (err) {
+    if (args.commit) {
+      throw Object.assign(new Error('Commit aborted. The source could not be read. Nothing was written. ' + err.message), { exitCode: 1 });
+    }
+    throw err;
+  }
+  const plan = mapApi(loaded.bundle, explicitDate ? { onDate: explicitDate } : {});
   plan.warnings = [...(loaded.warnings || []), ...(plan.warnings || [])];
+  plan.source = sourceLabel(loaded.source);
   const summary = {
     dryRun: !args.commit,
-    source: sourceLabel(loaded.source),
-    date: onDate,
-    userId: userId && userId !== '00000000-0000-0000-0000-000000000000' ? userId : null,
+    source: plan.source,
+    date: explicitDate || null,
+    userId: realUser || null,
     counts: countPlan(plan),
+    duplicates: plan.duplicates,
+    notes: plan.notes,
     warnings: plan.warnings
   };
+  if (args.commit) assertCommittable(plan, { allowWarnings: args.allowWarnings });
+  if (!args.commit && env.SUPABASE_URL && secret && realUser) {
+    try {
+      const client = createSupabaseClient(env.SUPABASE_URL, secret, { role: 'secret' });
+      const existing = {};
+      for (const table of ['macro_targets', 'foods', 'meal_entries', 'daily_logs', 'splits', 'split_days', 'exercises', 'workout_logs', 'exercise_logs', 'extra_blocks', 'extra_items', 'extra_checks']) {
+        existing[table] = await selectLegacy(client, table, realUser);
+      }
+      summary.diff = importDiff(existing, plan, { prune: args.prune });
+    } catch (err) {
+      summary.diffError = 'Could not compare with Supabase. The dry run still did not write. ' + scrub(err.message, [secret, env.JIM_SHEET_KEY]);
+    }
+  }
   if (!args.commit) {
     summary.next = 'Looks right? Run the same command with --commit. That writes. This one did not.';
     console.log(JSON.stringify(summary, null, 2));
     return summary;
   }
-  const secret = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
   const client = createSupabaseClient(env.SUPABASE_URL, secret, { role: 'secret' });
-  try {
-    await writePlan(client, plan, userId);
-  } catch (err) {
-    throw Object.assign(new Error(scrub(err.message, [secret, env.JIM_SHEET_KEY, env.SUPABASE_URL])), { exitCode: 2 });
-  }
+  const { data, error } = await client.rpc('apply_import', {
+    p_user: realUser,
+    p_plan: plan,
+    p_prune: args.prune,
+    p_force: args.force
+  });
+  if (error) throw Object.assign(new Error(scrub(error.message, [secret, env.JIM_SHEET_KEY, env.SUPABASE_URL])), { exitCode: 2 });
   summary.dryRun = false;
   summary.wrote = true;
+  summary.result = data;
   console.log(JSON.stringify(summary, null, 2));
   return summary;
 }

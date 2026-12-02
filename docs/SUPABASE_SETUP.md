@@ -41,8 +41,9 @@ The secret key can read and write every row. It stays in `.env` on your computer
 2. Open `supabase/migrations/0001_init.sql` from this repo. Select the whole file and copy it.
 3. Paste it into the query and choose **Run**.
 4. You should see success, with no error at the bottom.
+5. New query again. Paste `supabase/migrations/0002_security_and_history.sql` and run that too. You should see success.
 
-Run that file once. If the editor says the tables already exist, it was already applied.
+Run each file once, 0001 first, then 0002. If the editor says the tables already exist, that file was already applied.
 
 Optional, if you already use the Supabase CLI: `supabase link` this project, then `supabase db push`. If that command complains, use the SQL editor above. The result is the same.
 
@@ -95,13 +96,25 @@ node scripts/migrate-from-sheet.mjs --csv /path/to/the/folder
 
 You should see JSON with `"dryRun": true` and a `counts` block: meals, foods, days, exercises. Read the `warnings` list. A warning means a row was skipped or My Split was not on the deployed web app yet.
 
-When the counts look like your sheet, write for real:
+When the counts look like your sheet, and `warnings` is empty, write for real:
 
 ```bash
 node scripts/migrate-from-sheet.mjs --commit
 ```
 
-You should see `"wrote": true`. Running it again updates the imported rows. Rows you later add in the app (they have no import id) are left in place.
+You should see `"wrote": true` and a `batchId`. A warning, or a source with no meals or no goals, stops the write. Nothing is deleted. Running it again updates imported rows you have not edited in Supabase since the import. Rows you added in the app stay. If those app rows already exist, the write stops until you pass `--force`.
+
+`--prune` is off unless you pass it. It is the only flag that removes imported rows that are no longer in the sheet, and it still keeps a row you edited in Supabase.
+
+The sheet checkboxes have no date. Pass `--date YYYY-MM-DD` only when you want those checks stored on that day. Without it, the plan is copied and the checks are not.
+
+To undo one import:
+
+```bash
+node scripts/migrate-from-sheet.mjs --rollback THE-BATCH-ID
+```
+
+That removes rows that import created, and puts back rows it changed, when you have not edited them since.
 
 In the Supabase **Table Editor**, open `meal_entries` and `exercises`. You should see your food and your lifts.
 
