@@ -28,8 +28,13 @@ jobs:
           sleep 2
           cat > load.mjs <<'JS'
           import { chromium } from 'playwright';
+          import { readFileSync } from 'node:fs';
           const b = await chromium.launch(); const p = await b.newPage();
           const errs = [];
+          const appSrc = readFileSync('app.js', 'utf8');
+          if (!appSrc.includes('window.jimNative.onExerciseChecked()')) errs.push('iOS exercise hook missing');
+          if (!appSrc.includes('window.jimNative.onFoodData')) errs.push('iOS food hook missing');
+          if (!appSrc.includes('new AbortController()') || !appSrc.includes('API_MS=15000')) errs.push('request timeout missing');
           p.on('pageerror', e => errs.push(e.message));
           p.on('console', m => m.type() === 'error' && errs.push(m.text()));
           const r = await p.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
@@ -45,6 +50,7 @@ jobs:
           await d.goto('http://localhost:8080/demo.html', { waitUntil: 'networkidle' });
           await d.waitForURL(/demo=1/, { timeout: 15000 });
           await d.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          if (await d.locator('#refreshing').isVisible()) errs.push('Refresh spinner was visible before a refresh');
           await d.click('#tabSplit');
           await d.waitForSelector('#splitFocus');
           await d.click('#splitDays button[data-day="Mon"]');
@@ -80,24 +86,27 @@ jobs:
           livePage.on('pageerror', e => errs.push('live ' + e.message));
           livePage.on('console', m => m.type() === 'error' && errs.push('live ' + m.text()));
           let writes = 0;
+          const doneByRow = {};
           await livePage.route('**/*', async route => {
             const url = route.request().url();
             if (!url.includes('script.google.com')) return route.continue();
-            const action = new URL(url).searchParams.get('action');
+            const params = new URL(url).searchParams;
+            const action = params.get('action');
             if (action === 'splitDone') {
               writes += 1;
               await new Promise(res => setTimeout(res, 700));
-              const body = writes === 1
-                ? { ok:false, error:'nope' }
-                : { ok:true, data:{ plans:{ semester:{ banner:'', rows:[] }, break:{ banner:'', rows:[] } }, extras:{ blocks:[] } } };
-              return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(body) });
+              if (writes === 1) {
+                return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify({ ok:false, error:'nope' }) });
+              }
+              doneByRow[params.get('row') + '|' + (params.get('col') || '')] = params.get('done') === '1';
+              return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify({ ok:true, data:{ plans:{ semester:{ banner:'', rows:[] }, break:{ banner:'', rows:[] } }, extras:{ blocks:[] } } }) });
             }
             if (action === 'split') {
               return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify({ ok:true, data:{
                 plans:{
                   semester:{ banner:'Live sample', rows:[
                     { sheet:'Semester Split', row:3, col:'Done', day:'Mon', focus:'Push', n:'1', name:'Incline dumbbell press', sets:'4x8', rest:'2 min', notes:'', done:false },
-                    { sheet:'Semester Split', row:4, col:'Done', day:'', focus:'', n:'2', name:'Flat bench press', sets:'4x6', rest:'2 min', notes:'', done:false }
+                    { sheet:'Semester Split', row:4, col:'Done', day:'', focus:'', n:'2', name:'Flat bench press', sets:'4x6', rest:'2 min', notes:'', done:!!doneByRow['4|Done'] }
                   ]},
                   break:{ banner:'', rows:[] }
                 },
@@ -121,6 +130,7 @@ jobs:
           await livePage.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
           await livePage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
           await livePage.click('#tabSplit');
+          await livePage.click('#splitDays button[data-day="Mon"]');
           await livePage.waitForSelector('button.ex');
           const rowBtn = livePage.getByRole('button', { name: /Flat bench press/ });
           await rowBtn.click();
@@ -132,7 +142,559 @@ jobs:
           await rowBtn.click();
           await livePage.waitForTimeout(1200);
           if (await rowBtn.getAttribute('aria-pressed') !== 'true') errs.push('A successful save did not keep the check');
+          const cachedDone = await livePage.evaluate(() => {
+            const saved = JSON.parse(localStorage.getItem('jim_split') || 'null');
+            const row = saved && saved.data && saved.data.plans.semester.rows.find(r => r.name === 'Flat bench press');
+            return !!(saved && saved.v === 1 && saved.week && saved.url && saved.url.indexOf('TESTONLY') >= 0 && !saved.key && row && row.done === true);
+          });
+          if (!cachedDone) errs.push('Check state was not cached for this connection');
+          if (await livePage.evaluate(() => { const raw = localStorage.getItem('jim_split') || ''; const secret = localStorage.getItem('jim_key') || ''; return !!(secret && raw.indexOf(secret) >= 0); })) errs.push('split cache contains the connection secret');
           await live.close();
+
+          const WEEKDAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+          function sheetData(name, done){
+            return { ok:true, data:{
+              plans:{
+                semester:{ banner:'Speed', rows:WEEKDAYS.map((day, i) => ({
+                  sheet:'Semester Split', row:3+i, col:'Done', day:day, focus:'Push', n:'1', name:name, sets:'3x5', rest:'2 min', notes:'', done:done
+                }))},
+                break:{ banner:'', rows:[] }
+              },
+              extras:{ blocks:[] }
+            }};
+          }
+          const nutritionBody = () => {
+            const today = new Date();
+            const iso = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
+            return JSON.stringify({ ok:true, data:{ today:iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] } });
+          };
+          const speed = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const s = await speed.newPage();
+          const splitAt = [];
+          let releasePreload;
+          const preloadGate = new Promise(res => { releasePreload = res; });
+          s.on('pageerror', e => errs.push('speed ' + e.message));
+          s.on('console', m => m.type() === 'error' && errs.push('speed ' + m.text()));
+          s.on('request', req => {
+            try {
+              const u = new URL(req.url());
+              if (u.hostname.includes('script.google.com') && u.searchParams.get('action') === 'split') splitAt.push(Date.now());
+            } catch (e) { /* ignore non-urls */ }
+          });
+          let foodN = 0, splitN = 0;
+          await s.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            const action = new URL(url).searchParams.get('action');
+            if (action === 'splitDone') {
+              return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify({ ok:true, data:{ plans:{ semester:{ rows:[] }, break:{ rows:[] } }, extras:{ blocks:[] } } }) });
+            }
+            if (action === 'split') {
+              splitN += 1;
+              if (splitN === 1) await preloadGate;
+              else await new Promise(res => setTimeout(res, 700));
+              const body = splitN === 1 ? sheetData('Fresh squat', false) : sheetData('Pulled squat', false);
+              return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(body) });
+            }
+            foodN += 1;
+            if (foodN > 1) await new Promise(res => setTimeout(res, 700));
+            return route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() });
+          });
+          await s.addInitScript(() => {
+            const today = new Date();
+            const iso = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
+            const url = 'https://script.google.com/macros/s/TESTONLY/exec';
+            const day = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][(today.getDay()+6)%7];
+            const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+            monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+            const week = monday.getFullYear() + '-' + String(monday.getMonth()+1).padStart(2,'0') + '-' + String(monday.getDate()).padStart(2,'0');
+            localStorage.setItem('jim_url', url);
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', JSON.stringify({ today:iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] }));
+            localStorage.setItem('jim_split_plan', 'semester');
+            localStorage.setItem('jim_split', JSON.stringify({
+              v:1, url:url, at:Date.now(), week:week,
+              data:{ plans:{ semester:{ banner:'Cached', rows:[
+                { sheet:'Semester Split', row:3, col:'Done', day:day, focus:'Push', n:'1', name:'Cached squat', sets:'3x5', rest:'2 min', notes:'', done:true }
+              ]}, break:{ banner:'', rows:[] } }, extras:{ blocks:[] } }
+            }));
+            window.__haptics = [];
+            window.Capacitor = { isNativePlatform(){ return true }, Plugins:{ Haptics:{ impact(p){ window.__haptics.push(p) } } } };
+          });
+          await s.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
+          await s.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          const openedAt = Date.now();
+          if (!splitAt.length || splitAt[0] > openedAt) errs.push('Split was not preloaded before the tab was opened');
+          await s.click('#tabSplit');
+          const cachedBtn = s.getByRole('button', { name: /Cached squat/ });
+          await cachedBtn.waitFor({ timeout: 2000 });
+          if (await cachedBtn.getAttribute('aria-pressed') !== 'true') errs.push('Cached check was not restored');
+          if ((await s.locator('body').innerText()).includes('Reading the sheet')) errs.push('Cached split still showed the loading copy');
+          const hapticsBefore = await s.evaluate(() => window.__haptics.length);
+          if (hapticsBefore !== 0) errs.push('Background refresh fired a haptic');
+          releasePreload();
+          await s.waitForFunction(() => document.body.innerText.includes('Fresh squat'), { timeout: 5000 });
+          if (!/Updated/.test(await s.locator('#status').innerText())) errs.push('Split is missing the Updated line');
+          await s.click('#ref');
+          await s.waitForSelector('#refreshing:not([hidden])', { timeout: 2000 });
+          const spinBox = await s.locator('#refreshing').boundingBox();
+          const tabBox = await s.locator('#views').boundingBox();
+          if (!spinBox || !tabBox || spinBox.y > tabBox.y) errs.push('Refresh spinner is not at the top of My Split');
+          if (!(await s.locator('#status').innerText()).startsWith('Updating')) errs.push('Pull-to-refresh did not mark status Updating');
+          await s.waitForFunction(() => { const el = document.getElementById('refreshing'); return el && el.hidden; }, { timeout: 5000 });
+          const afterPull = await s.evaluate(() => window.__haptics.slice());
+          if (afterPull.length !== 1 || afterPull[0].style !== 'LIGHT') errs.push('Refresh did not finish with one light haptic');
+          if (!/Updated/.test(await s.locator('#status').innerText())) errs.push('Updated line missing after My Split refresh');
+          if (!(await s.locator('#splitBody').innerText()).includes('Pulled squat')) errs.push('Pull-to-refresh did not replace the split');
+          await s.click('#tabDash');
+          if (await s.locator('#dash').isHidden()) errs.push('Nutrition tab did not show');
+          await s.click('#ref');
+          await s.waitForSelector('#refreshing:not([hidden])', { timeout: 2000 });
+          const dashSpin = await s.locator('#refreshing').boundingBox();
+          const dashTabs = await s.locator('#views').boundingBox();
+          if (!dashSpin || !dashTabs || dashSpin.y > dashTabs.y) errs.push('Refresh spinner is not at the top of Nutrition');
+          await s.waitForFunction(() => { const el = document.getElementById('refreshing'); return el && el.hidden; }, { timeout: 5000 });
+          const afterDash = await s.evaluate(() => window.__haptics.length);
+          if (afterDash !== 2) errs.push('Nutrition refresh did not haptic when it finished');
+          if (await s.evaluate(() => { const raw = localStorage.getItem('jim_split') || ''; const secret = localStorage.getItem('jim_key') || ''; return !!(secret && raw.indexOf(secret) >= 0); })) errs.push('split cache contains the connection secret');
+          await speed.close();
+
+          const bare = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const sk = await bare.newPage();
+          let releaseSkel;
+          const skelGate = new Promise(res => { releaseSkel = res; });
+          sk.on('pageerror', e => errs.push('skel ' + e.message));
+          sk.on('console', m => m.type() === 'error' && errs.push('skel ' + m.text()));
+          await sk.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            const action = new URL(url).searchParams.get('action');
+            if (action === 'split') {
+              await skelGate;
+              return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(sheetData('Skeleton press', false)) });
+            }
+            return route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() });
+          });
+          await sk.addInitScript(() => {
+            const today = new Date();
+            const iso = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
+            localStorage.setItem('jim_url', 'https://script.google.com/macros/s/TESTONLY/exec');
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', JSON.stringify({ today:iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] }));
+            localStorage.setItem('jim_split_plan', 'semester');
+          });
+          await sk.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
+          await sk.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await sk.click('#tabSplit');
+          await sk.waitForSelector('.skel', { timeout: 2000 });
+          const skelText = await sk.locator('body').innerText();
+          if (skelText.includes('Reading the sheet') || skelText.includes('Loading today')) errs.push('First load still uses the big loading text');
+          releaseSkel();
+          await sk.waitForSelector('button.ex', { timeout: 4000 });
+          if (!(await sk.locator('#splitBody').innerText()).includes('Skeleton press')) errs.push('Skeleton did not resolve to the split');
+          await bare.close();
+
+          async function leaked(page){
+            return page.evaluate(() => {
+              const raw = localStorage.getItem('jim_split') || '';
+              const secret = localStorage.getItem('jim_key') || '';
+              return !!(secret && raw.indexOf(secret) >= 0);
+            });
+          }
+          function seedScript(split){
+            const today = new Date();
+            const iso = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
+            const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+            monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+            const week = monday.getFullYear() + '-' + String(monday.getMonth()+1).padStart(2,'0') + '-' + String(monday.getDate()).padStart(2,'0');
+            const day = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][(today.getDay()+6)%7];
+            return { iso, week, day, split };
+          }
+
+          const race = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const racePage = await race.newPage();
+          racePage.on('pageerror', e => errs.push('race ' + e.message));
+          let releaseRead, releaseSave;
+          const readGate = new Promise(res => { releaseRead = res; });
+          const saveGate = new Promise(res => { releaseSave = res; });
+          const raceSaves = [];
+          await racePage.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            const action = new URL(url).searchParams.get('action');
+            try {
+              if (action === 'splitDone') {
+                raceSaves.push(new URL(url).searchParams.get('done'));
+                await saveGate;
+                return await route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify({ ok:true, data:{ plans:{ semester:{ rows:[] }, break:{ rows:[] } }, extras:{ blocks:[] } } }) });
+              }
+              if (action === 'split') {
+                await readGate;
+                return await route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(sheetData('Held lift', false)) });
+              }
+              return await route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() });
+            } catch (e) { /* request aborted */ }
+          });
+          const raceSeed = seedScript();
+          await racePage.addInitScript(seed => {
+            const url = 'https://script.google.com/macros/s/TESTONLY/exec';
+            localStorage.setItem('jim_url', url);
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', JSON.stringify({ today:seed.iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] }));
+            localStorage.setItem('jim_split_plan', 'semester');
+            if (!localStorage.getItem('jim_split')) {
+              localStorage.setItem('jim_split', JSON.stringify({ v:1, url, at:Date.now(), week:seed.week, data:{ plans:{ semester:{ banner:'', rows:[
+                { sheet:'Semester Split', row:3, col:'Done', day:seed.day, focus:'Push', n:'1', name:'Held lift', sets:'3x5', rest:'2 min', notes:'', done:false }
+              ]}, break:{ banner:'', rows:[] } }, extras:{ blocks:[] } } }));
+            }
+          }, { iso:raceSeed.iso, week:raceSeed.week, day:raceSeed.day });
+          await racePage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
+          await racePage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await racePage.click('#tabSplit');
+          const held = racePage.getByRole('button', { name: /Held lift/ });
+          await held.waitFor({ timeout: 2000 });
+          await held.click();
+          if (await held.getAttribute('aria-pressed') !== 'true') errs.push('Check during preload was not optimistic');
+          const pendingCached = await racePage.evaluate(() => {
+            const saved = JSON.parse(localStorage.getItem('jim_split') || 'null');
+            const row = saved && saved.data && saved.data.plans.semester.rows.find(r => r.name === 'Held lift');
+            return !!(row && row.done === true);
+          });
+          if (pendingCached) errs.push('A check still waiting on the sheet was cached as done');
+          releaseRead();
+          await racePage.waitForTimeout(300);
+          if (await held.getAttribute('aria-pressed') !== 'true') errs.push('A late preload overwrote a newer check');
+          await racePage.reload({ waitUntil: 'domcontentloaded' });
+          await racePage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await racePage.click('#tabSplit');
+          const heldAgain = racePage.getByRole('button', { name: /Held lift/ });
+          await heldAgain.waitFor({ timeout: 2000 });
+          if (await heldAgain.getAttribute('aria-pressed') === 'true') errs.push('Force-close during a save kept the unconfirmed check');
+          releaseSave();
+          if (await leaked(racePage)) errs.push('split cache contains the connection secret');
+          await race.close();
+
+          const rapid = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const rapidPage = await rapid.newPage();
+          rapidPage.on('pageerror', e => errs.push('rapid ' + e.message));
+          rapidPage.on('console', m => m.type() === 'error' && errs.push('rapid ' + m.text()));
+          const rapidSaves = [];
+          let releaseRapid;
+          const rapidGate = new Promise(res => { releaseRapid = res; });
+          await rapidPage.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            const action = new URL(url).searchParams.get('action');
+            if (action === 'splitDone') {
+              rapidSaves.push(new URL(url).searchParams.get('done'));
+              await rapidGate;
+              return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify({ ok:false, error:'nope' }) });
+            }
+            if (action === 'split') return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(sheetData('Rapid press', false)) });
+            return route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() });
+          });
+          await rapidPage.addInitScript(() => {
+            const today = new Date();
+            const iso = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
+            localStorage.setItem('jim_url', 'https://script.google.com/macros/s/TESTONLY/exec');
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', JSON.stringify({ today:iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] }));
+            localStorage.setItem('jim_split_plan', 'semester');
+          });
+          await rapidPage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
+          await rapidPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await rapidPage.click('#tabSplit');
+          const rapidBtn = rapidPage.getByRole('button', { name: /Rapid press/ });
+          await rapidBtn.waitFor({ timeout: 4000 });
+          await rapidBtn.click();
+          await rapidBtn.click();
+          if ((await rapidPage.locator('#status').innerText()).indexOf('Syncing') < 0 && rapidSaves.length < 1) errs.push('Rapid taps did not start a save');
+          releaseRapid();
+          await rapidPage.waitForFunction(() => {
+            const b = [...document.querySelectorAll('button.ex')].find(el => el.textContent.includes('Rapid press'));
+            return b && b.getAttribute('aria-pressed') === 'false';
+          }, { timeout: 5000 });
+          if (rapidSaves.filter(v => v === '1').length > 1) errs.push('Rapid taps sent more than one check-on');
+          if (await rapidBtn.getAttribute('aria-pressed') === 'true') errs.push('A superseded failed save left the check on');
+          await rapid.close();
+
+          const offline = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const offPage = await offline.newPage();
+          offPage.on('pageerror', e => errs.push('offline ' + e.message));
+          let offDash = 0, offSplit = 0;
+          await offPage.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            const action = new URL(url).searchParams.get('action');
+            if (action === 'split') {
+              offSplit += 1;
+              if (offSplit === 1) return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(sheetData('Saved lift', false)) });
+              return route.abort('failed');
+            }
+            offDash += 1;
+            if (offDash === 1) return route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() });
+            return route.abort('failed');
+          });
+          const offSeed = seedScript();
+          await offPage.addInitScript(seed => {
+            const url = 'https://script.google.com/macros/s/TESTONLY/exec';
+            localStorage.setItem('jim_url', url);
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', JSON.stringify({ today:seed.iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] }));
+            localStorage.setItem('jim_split', JSON.stringify({ v:1, url, at:Date.now()-120000, week:seed.week, data:{ plans:{ semester:{ banner:'', rows:[
+              { sheet:'Semester Split', row:3, col:'Done', day:seed.day, focus:'Push', n:'1', name:'Saved lift', sets:'3x5', rest:'', notes:'', done:false }
+            ]}, break:{ banner:'', rows:[] } }, extras:{ blocks:[] } } }));
+            window.__haptics = [];
+            window.Capacitor = { isNativePlatform(){ return true }, Plugins:{ Haptics:{ impact(){ window.__haptics.push('x'); return Promise.reject(new Error('no motor')); } } } };
+          }, { iso:offSeed.iso, week:offSeed.week, day:offSeed.day });
+          await offPage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
+          await offPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await offPage.click('#tabSplit');
+          await offPage.getByRole('button', { name: /Saved lift/ }).waitFor({ timeout: 2000 });
+          await offPage.click('#ref');
+          await offPage.waitForSelector('#refreshing:not([hidden])', { timeout: 2000 });
+          await offPage.waitForFunction(() => { const el = document.getElementById('refreshing'); return el && el.hidden; }, { timeout: 5000 });
+          const offStatus = await offPage.locator('#status').innerText();
+          if (offStatus.indexOf('Offline, showing saved workout') < 0) errs.push('Offline refresh did not keep the saved workout status');
+          if ((await offPage.evaluate(() => window.__haptics.length)) !== 0) errs.push('Offline refresh fired a success haptic');
+          if (!(await offPage.locator('#splitBody').innerText()).includes('Saved lift')) errs.push('Offline refresh dropped the saved workout');
+          await offline.close();
+
+          const pendingRefresh = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const pendPage = await pendingRefresh.newPage();
+          pendPage.on('pageerror', e => errs.push('pending ' + e.message));
+          pendPage.on('console', m => m.type() === 'error' && errs.push('pending ' + m.text()));
+          let releasePend;
+          const pendGate = new Promise(res => { releasePend = res; });
+          let pendSplitAfterSave = 0;
+          let pendSaveDone = false;
+          await pendPage.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            const action = new URL(url).searchParams.get('action');
+            if (action === 'splitDone') {
+              await pendGate;
+              pendSaveDone = true;
+              return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify({ ok:true, data:{ plans:{ semester:{ rows:[] }, break:{ rows:[] } }, extras:{ blocks:[] } } }) });
+            }
+            if (action === 'split') {
+              if (pendSaveDone) pendSplitAfterSave += 1;
+              return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(sheetData('Pending press', false)) });
+            }
+            return route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() });
+          });
+          await pendPage.addInitScript(() => {
+            const today = new Date();
+            const iso = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
+            localStorage.setItem('jim_url', 'https://script.google.com/macros/s/TESTONLY/exec');
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', JSON.stringify({ today:iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] }));
+            localStorage.setItem('jim_split_plan', 'semester');
+            window.__haptics = [];
+            window.Capacitor = { isNativePlatform(){ return true }, Plugins:{ Haptics:{ impact(p){ window.__haptics.push(p); return Promise.resolve(); } } } };
+          });
+          await pendPage.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
+          await pendPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await pendPage.click('#tabSplit');
+          const pendBtn = pendPage.getByRole('button', { name: /Pending press/ });
+          await pendBtn.waitFor({ timeout: 4000 });
+          await pendBtn.click();
+          await pendPage.click('#ref');
+          await pendPage.waitForSelector('#refreshing:not([hidden])', { timeout: 2000 });
+          await pendPage.waitForTimeout(200);
+          if (pendSplitAfterSave !== 0) errs.push('Refresh started a new read before the save finished');
+          if (!(await pendPage.locator('#refreshing').isVisible())) errs.push('Refresh did not wait for the pending save');
+          releasePend();
+          await pendPage.waitForFunction(() => { const el = document.getElementById('refreshing'); return el && el.hidden; }, { timeout: 5000 });
+          if (pendSplitAfterSave < 1) errs.push('Refresh after a pending save never read the sheet');
+          if ((await pendPage.evaluate(() => window.__haptics.length)) < 1) errs.push('Refresh after a successful save did not haptic');
+          await pendingRefresh.close();
+
+          const weekPageCtx = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const weekPage = await weekPageCtx.newPage();
+          weekPage.on('pageerror', e => errs.push('week ' + e.message));
+          weekPage.on('console', m => m.type() === 'error' && errs.push('week ' + m.text()));
+          let releaseWeek;
+          const weekGate = new Promise(res => { releaseWeek = res; });
+          await weekPage.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            const action = new URL(url).searchParams.get('action');
+            if (action === 'split') { await weekGate; return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(sheetData('Old week press', true)) }); }
+            return route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() });
+          });
+          const weekSeed = seedScript();
+          await weekPage.addInitScript(seed => {
+            const url = 'https://script.google.com/macros/s/TESTONLY/exec';
+            localStorage.setItem('jim_url', url);
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', JSON.stringify({ today:seed.iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] }));
+            localStorage.setItem('jim_split', JSON.stringify({ v:1, url, at:Date.now(), week:'1999-01-04', data:{ plans:{ semester:{ banner:'', rows:[
+              { sheet:'Semester Split', row:3, col:'Done', day:seed.day, focus:'Push', n:'1', name:'Old week press', sets:'3x5', rest:'', notes:'', done:true }
+            ]}, break:{ banner:'', rows:[] } }, extras:{ blocks:[] } } }));
+          }, { iso:weekSeed.iso, day:weekSeed.day });
+          await weekPage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
+          await weekPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await weekPage.click('#tabSplit');
+          const oldWeek = weekPage.getByRole('button', { name: /Old week press/ });
+          await oldWeek.waitFor({ timeout: 2000 });
+          if (await oldWeek.getAttribute('aria-pressed') === 'true') errs.push('A new week kept last week’s checks');
+          releaseWeek();
+          await weekPage.close();
+
+          const bad = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const badPage = await bad.newPage();
+          badPage.on('pageerror', e => errs.push('corrupt ' + e.message));
+          badPage.on('console', m => m.type() === 'error' && errs.push('corrupt ' + m.text()));
+          let releaseBad;
+          const badGate = new Promise(res => { releaseBad = res; });
+          await badPage.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            const action = new URL(url).searchParams.get('action');
+            if (action === 'split') { await badGate; return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(sheetData('Real press', false)) }); }
+            await badGate;
+            return route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() });
+          });
+          await badPage.addInitScript(() => {
+            localStorage.setItem('jim_url', 'https://script.google.com/macros/s/TESTONLY/exec');
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', '{bad');
+            localStorage.setItem('jim_split', JSON.stringify({ v:2, url:'https://script.google.com/macros/s/TESTONLY/exec', data:{ plans:{ semester:{ rows:[{ name:'Versioned squat', done:true }] } } } }));
+          });
+          await badPage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
+          await badPage.waitForFunction(() => localStorage.getItem('jim_data') === null && localStorage.getItem('jim_split') === null, { timeout: 2000 });
+          if ((await badPage.locator('body').innerText()).includes('Versioned squat')) errs.push('A different cache version was shown');
+          releaseBad();
+          await badPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await badPage.waitForSelector('#left', { timeout: 4000 });
+          await bad.close();
+
+          const switched = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const switchPage = await switched.newPage();
+          switchPage.on('pageerror', e => errs.push('switch ' + e.message));
+          const switchReads = [];
+          let releaseSwitch;
+          const switchGate = new Promise(res => { releaseSwitch = res; });
+          await switchPage.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            const action = new URL(url).searchParams.get('action');
+            const host = url.includes('/s/OTHER/') ? 'B' : 'A';
+            try {
+            if (action === 'split') {
+              switchReads.push(host);
+              await switchGate;
+              const name = host === 'A' ? 'Old lift' : 'New lift';
+              return await route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(sheetData(name, false)) });
+            }
+              return await route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() });
+            } catch (e) { /* aborted */ }
+          });
+          const switchSeed = seedScript();
+          await switchPage.addInitScript(seed => {
+            const url = 'https://script.google.com/macros/s/TESTONLY/exec';
+            localStorage.setItem('jim_url', url);
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', JSON.stringify({ today:seed.iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] }));
+            if (!localStorage.getItem('jim_split_plan')) localStorage.setItem('jim_split_plan', 'semester');
+            if (!localStorage.getItem('jim_split')) {
+              localStorage.setItem('jim_split', JSON.stringify({ v:1, url, at:Date.now(), week:seed.week, data:{ plans:{ semester:{ banner:'', rows:[
+                { sheet:'Semester Split', row:3, col:'Done', day:seed.day, focus:'Push', n:'1', name:'Old lift', sets:'3x5', rest:'', notes:'', done:false }
+              ]}, break:{ banner:'', rows:[] } }, extras:{ blocks:[] } } }));
+            }
+          }, { iso:switchSeed.iso, week:switchSeed.week, day:switchSeed.day });
+          await switchPage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
+          await switchPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await switchPage.click('#tabSplit');
+          await switchPage.getByRole('button', { name: /Old lift/ }).waitFor({ timeout: 2000 });
+          await switchPage.click('#reset');
+          await switchPage.fill('#sUrl', 'https://script.google.com/macros/s/OTHER/exec');
+          await switchPage.fill('#sKey', 'other-token');
+          await switchPage.click('#sGo');
+          await switchPage.waitForFunction(() => document.getElementById('app').style.display !== 'none', { timeout: 5000 });
+          if ((await switchPage.locator('body').innerText()).includes('Old lift')) errs.push('The previous sheet stayed on screen after the connection changed');
+          const leftover = await switchPage.evaluate(() => localStorage.getItem('jim_split') || '');
+          if (leftover.includes('Old lift')) errs.push('Old split cache survived a connection change');
+          releaseSwitch();
+          await switchPage.click('#tabSplit');
+          await switchPage.getByRole('button', { name: /New lift/ }).waitFor({ timeout: 4000 });
+          releaseSwitch();
+          await switchPage.waitForTimeout(200);
+          if (!(await switchPage.locator('#splitBody').innerText()).includes('New lift')) errs.push('A late read from the old sheet replaced the new one');
+          if (await leaked(switchPage)) errs.push('split cache contains the connection secret');
+          await switched.close();
+
+          const dayCtx = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const dayPage = await dayCtx.newPage();
+          dayPage.on('pageerror', e => errs.push('day ' + e.message));
+          dayPage.on('console', m => m.type() === 'error' && errs.push('day ' + m.text()));
+          let daySplits = 0;
+          let releaseDay;
+          const dayGate = new Promise(res => { releaseDay = res; });
+          await dayPage.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            const action = new URL(url).searchParams.get('action');
+            if (action === 'split') {
+              daySplits += 1;
+              if (daySplits > 1) await dayGate;
+              return route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(sheetData('Today press', true)) });
+            }
+            return route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() });
+          });
+          await dayPage.addInitScript(() => {
+            const today = new Date();
+            const iso = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
+            localStorage.setItem('jim_url', 'https://script.google.com/macros/s/TESTONLY/exec');
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', JSON.stringify({ today:iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] }));
+            localStorage.setItem('jim_split_plan', 'semester');
+          });
+          await dayPage.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
+          await dayPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await dayPage.click('#tabSplit');
+          await dayPage.getByRole('button', { name: /Today press/ }).waitFor({ timeout: 4000 });
+          const beforeDay = await dayPage.locator('#splitDays button.today').getAttribute('data-day');
+          await dayPage.evaluate(() => {
+            const Real = Date;
+            const shift = 24 * 60 * 60 * 1000;
+            class Shifted extends Real { constructor(...args){ if (!args.length) super(Real.now() + shift); else super(...args); } static now(){ return Real.now() + shift; } }
+            window.Date = Shifted;
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+          const afterDay = await dayPage.locator('#splitDays button.today').getAttribute('data-day');
+          if (!beforeDay || beforeDay === afterDay) errs.push('Opening the app after midnight did not move today');
+          await dayPage.evaluate(() => {
+            const Real = Date;
+            const shift = 7 * 24 * 60 * 60 * 1000;
+            class Shifted extends Real { constructor(...args){ if (!args.length) super(Real.now() + shift); else super(...args); } static now(){ return Real.now() + shift; } }
+            window.Date = Shifted;
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+          const weekBtn = dayPage.getByRole('button', { name: /Today press/ });
+          if (await weekBtn.getAttribute('aria-pressed') === 'true') errs.push('A week change on resume kept the old checks');
+          releaseDay();
+          await dayCtx.close();
+
+          const hang = await b.newContext();
+          const hangPage = await hang.newPage();
+          hangPage.on('pageerror', e => errs.push('hang ' + e.message));
+          const hangWait = [];
+          hangPage.on('close', () => hangWait.splice(0).forEach(fn => fn()));
+          await hangPage.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            await new Promise(res => hangWait.push(res));
+            try { await route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() }); } catch (e) { /* aborted */ }
+          });
+          await hangPage.addInitScript(() => {
+            localStorage.setItem('jim_url', 'https://script.google.com/macros/s/TESTONLY/exec');
+            localStorage.setItem('jim_key', 'test-token');
+          });
+          await hangPage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
+          await hangPage.waitForSelector('#splash', { state: 'detached', timeout: 18000 });
+          await hang.close();
 
           await b.close();
           if (errs.length) { console.error(errs.join('\n')); process.exit(1); }
