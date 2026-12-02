@@ -17,6 +17,7 @@ import { createSupabaseClient } from '../src/data/supabaseClient.js';
 import { scrub } from '../src/data/keys.js';
 import {
   assertCommittable,
+  assertWritten,
   countPlan,
   csvFilesToApi,
   fileKey,
@@ -416,6 +417,11 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     p_force: args.force
   });
   if (error) throw Object.assign(new Error(scrub(error.message, [secret, env.JIM_SHEET_KEY, env.SUPABASE_URL])), { exitCode: 2 });
+  try {
+    assertWritten(plan, data);
+  } catch (err) {
+    throw Object.assign(new Error(err.message), { exitCode: 2 });
+  }
   summary.dryRun = false;
   summary.wrote = true;
   summary.result = data;

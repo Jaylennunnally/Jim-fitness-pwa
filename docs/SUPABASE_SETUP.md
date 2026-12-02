@@ -42,6 +42,7 @@ The secret key can read and write every row. It stays in `.env` on your computer
 3. Paste it into the query and choose **Run**.
 4. You should see success, with no error at the bottom.
 5. New query again. Paste `supabase/migrations/0002_security_and_history.sql` and run that too. You should see success.
+6. If the dry run says it could not compare with Supabase, or extras did not land, paste `supabase/migrations/0003_import_extras_and_diff.sql` and run that as well. Then run the import command again. It fills only the missing rows.
 
 Run each file once, 0001 first, then 0002. If the editor says the tables already exist, that file was already applied.
 

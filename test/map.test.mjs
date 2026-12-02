@@ -4,10 +4,12 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  assertWritten,
   countPlan,
   csvFilesToApi,
   fileKey,
   mapApi,
+  mapDashboard,
   nextDaily,
   parseAction,
   parseCsv,
@@ -89,6 +91,38 @@ test('dashboard and split payloads match the shape the phone already renders', (
   assert.equal(payload.plans.semester.rows[0].sheet, 'Semester Split');
   assert.equal(payload.extras.banner, 'Abs');
   assert.equal(payload.extras.blocks[0].items[0].checks[0].col, 'Mon');
+});
+
+test('two daily rows on the same date stay one row and show up as a duplicate', () => {
+  const plan = mapDashboard({
+    goals: { calories: 2000, protein: 100, carbs: 100, fat: 50 },
+    food: [{ date: '2026-12-01', meal: 'Breakfast', item: 'Oats', cal: 100, p: 5, c: 10, f: 2 }],
+    daily: [
+      { date: '2026-12-01', weight: 180, water: 1 },
+      { date: '2026-12-01', weight: 181 },
+      { date: '2026-12-02', weight: 182, water: 2 }
+    ]
+  });
+  assert.equal(plan.dailyLogs.length, 2);
+  assert.equal(plan.duplicates.length, 1);
+  assert.equal(plan.duplicates[0].date, '2026-12-01');
+  assert.equal(plan.dailyLogs[0].weight_lb, 181);
+  assert.equal(plan.dailyLogs[0].water_l, 1);
+});
+
+test('the script rejects an import result that dropped a planned table', () => {
+  const plan = mapApi(api, { onDate: '2026-12-02' });
+  const tables = {};
+  for (const [key, table] of Object.entries({
+    macroTargets: 'macro_targets', foods: 'foods', mealEntries: 'meal_entries', dailyLogs: 'daily_logs',
+    splits: 'splits', splitDays: 'split_days', exercises: 'exercises', workoutLogs: 'workout_logs',
+    exerciseLogs: 'exercise_logs', extraBlocks: 'extra_blocks', extraItems: 'extra_items', extraChecks: 'extra_checks'
+  })) {
+    tables[table] = { present: new Set(plan[key].map(row => row.legacy_key)).size };
+  }
+  assert.doesNotThrow(() => assertWritten(plan, { tables }));
+  tables.extra_blocks = { present: 0 };
+  assert.throws(() => assertWritten(plan, { tables }), /extra_blocks/);
 });
 
 test('water adds and weight replaces', () => {

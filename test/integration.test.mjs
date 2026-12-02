@@ -56,6 +56,13 @@ if (!databaseUrl) {
     await client.query(readFileSync(new URL('./pg/00_auth.sql', import.meta.url), 'utf8'));
     await client.query(readFileSync(new URL('../supabase/migrations/0001_init.sql', import.meta.url), 'utf8'));
     await client.query(readFileSync(new URL('../supabase/migrations/0002_security_and_history.sql', import.meta.url), 'utf8'));
+    await client.query('set role service_role');
+    await assert.rejects(() => client.query('select count(*) from public.macro_targets'), /permission denied/);
+    await client.query('reset role');
+    await client.query(readFileSync(new URL('../supabase/migrations/0003_import_extras_and_diff.sql', import.meta.url), 'utf8'));
+    await client.query('set role service_role');
+    await client.query('select count(*) from public.macro_targets');
+    await client.query('reset role');
 
     await client.query(
       'insert into auth.users (id, email) values ($1, $2), ($3, $4)',
@@ -159,6 +166,15 @@ if (!databaseUrl) {
 
     const first = await client.query('select public.apply_import($1, $2::jsonb, false, true) as result', [USER_A, JSON.stringify(plan)]);
     const batchId = first.rows[0].result.batchId;
+    assert.equal(first.rows[0].result.tables.extra_blocks.present, plan.extraBlocks.length);
+    assert.equal(first.rows[0].result.tables.extra_items.present, plan.extraItems.length);
+    assert.equal(first.rows[0].result.tables.extra_checks.present, plan.extraChecks.length);
+    const extras = await client.query('select count(*)::int as n from public.extra_blocks where user_id = $1', [USER_A]);
+    assert.equal(extras.rows[0].n, plan.extraBlocks.length);
+    const again = await client.query('select public.apply_import($1, $2::jsonb, false, true) as result', [USER_A, JSON.stringify(plan)]);
+    assert.equal(again.rows[0].result.tables.extra_blocks.created, 0);
+    const extrasAgain = await client.query('select count(*)::int as n from public.extra_blocks where user_id = $1', [USER_A]);
+    assert.equal(extrasAgain.rows[0].n, plan.extraBlocks.length);
     const imported = await client.query(
       'select count(*)::int as n from public.meal_entries where legacy_key like $1 and user_id = $2',
       ['meal|%', USER_A]

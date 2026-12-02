@@ -253,6 +253,7 @@ export function mapDashboard(dashboard, { onDate } = {}) {
   });
   plan.foods = [...foods.values()];
 
+  const dailyByDate = new Map();
   (Array.isArray(data.daily) ? data.daily : []).forEach((row, index) => {
     const logDate = asDate(cell(row, 'date', 'log_date'));
     if (!logDate) {
@@ -262,12 +263,21 @@ export function mapDashboard(dashboard, { onDate } = {}) {
     const weight = asNumber(cell(row, 'weight', 'weight_lb'));
     const water = asNumber(cell(row, 'water', 'water_l'));
     if (weight == null && water == null) return;
-    plan.dailyLogs.push({
+    const existing = dailyByDate.get(logDate);
+    if (existing) {
+      plan.duplicates.push({ table: 'daily_logs', date: logDate });
+      if (weight != null) existing.weight_lb = weight;
+      if (water != null) existing.water_l = water;
+      return;
+    }
+    const entry = {
       legacy_key: 'day|' + logDate,
       log_date: logDate,
       weight_lb: weight,
       water_l: water
-    });
+    };
+    dailyByDate.set(logDate, entry);
+    plan.dailyLogs.push(entry);
   });
 
   const goals = data.goals || {};
@@ -475,6 +485,39 @@ export function importDiff(existing, plan, { prune = false } = {}) {
     diff[table] = { create, update, skip, prune: pruneCount };
   }
   return diff;
+}
+
+const PLAN_TABLES = {
+  macroTargets: 'macro_targets',
+  foods: 'foods',
+  mealEntries: 'meal_entries',
+  dailyLogs: 'daily_logs',
+  splits: 'splits',
+  splitDays: 'split_days',
+  exercises: 'exercises',
+  workoutLogs: 'workout_logs',
+  exerciseLogs: 'exercise_logs',
+  extraBlocks: 'extra_blocks',
+  extraItems: 'extra_items',
+  extraChecks: 'extra_checks'
+};
+
+export function distinctLegacyCount(rows) {
+  return new Set((rows || []).map(row => row.legacy_key).filter(Boolean)).size;
+}
+
+export function assertWritten(plan, result) {
+  const problems = [];
+  for (const [key, table] of Object.entries(PLAN_TABLES)) {
+    const planned = distinctLegacyCount(plan[key]);
+    const present = result && result.tables && result.tables[table] ? Number(result.tables[table].present) : null;
+    if (present !== planned) problems.push(table + ': planned ' + planned + ', present ' + present);
+  }
+  if (problems.length) {
+    const error = new Error('Import did not write every planned row:\n- ' + problems.join('\n- '));
+    error.exitCode = 2;
+    throw error;
+  }
 }
 
 export function assertCommittable(plan, { allowWarnings = false } = {}) {
