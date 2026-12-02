@@ -47,6 +47,14 @@ svg text{fill:var(--mute);font-size:10px}
 .ex .box{flex:none;width:52px;height:52px;border-radius:16px;display:flex;align-items:center;justify-content:center;border:2px solid #ffffff2e;font-size:26px;font-weight:800;color:#0a1128}
 .ex.on .box{background:var(--ok);border-color:var(--ok)}.ex .copy{min-width:0}.ex .nm{display:block;font-size:17px;font-weight:800}.ex .rx{display:block;font-size:20px;font-weight:800;color:var(--baby);margin-top:2px}.ex .meta{display:block;font-size:13px;color:var(--mute);margin-top:3px;line-height:1.35}.ex.on .nm{text-decoration:line-through;opacity:.6}
 .block{padding-top:6px}.block .mh{margin-top:10px}.wide{display:block;width:100%;height:50px;margin-top:8px}.bad{color:#ff8a8a}
+#refreshing{display:flex;align-items:center;justify-content:center;gap:8px;margin:0 14px 12px;padding:10px 14px;border-radius:16px;background:var(--card);color:var(--baby);font-size:14px;font-weight:800}
+#refreshing[hidden]{display:none}.spinner{width:18px;height:18px;border-radius:50%;border:2.5px solid #8ecbff55;border-top-color:var(--baby);border-right-color:var(--baby);animation:spin .7s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.skel .sk-row{display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid #ffffff12}.skel .sk-row:first-child{border-top:0;padding-top:0}
+.sk{display:block;position:relative;overflow:hidden;background:#ffffff14;border-radius:10px}.sk:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#ffffff22,transparent);transform:translateX(-100%);animation:shimmer 1.3s ease-in-out infinite}
+@keyframes shimmer{to{transform:translateX(100%)}}
+.sk-box{width:52px;height:52px;border-radius:16px;flex:none}.sk-copy{flex:1;min-width:0}.sk-line{height:16px;width:72%}.sk-line.short{height:12px;width:42%;margin-top:8px}
+@media (prefers-reduced-motion:reduce){.spinner,.sk:before{animation:none}}
 </style></head><body>
 <div id="splash"><img src="icon-512.png" alt="JIM"><p>STAY LOCKED IN</p></div>
 <section id="setup"><img class="logo" src="icon-192.png" alt="" width="64" height="64"><h1>Connect JIM</h1>
@@ -75,6 +83,7 @@ svg text{fill:var(--mute);font-size:10px}
 <button type="button" class="ghost link" id="demoExit">Leave demo</button></section>
 <main id="app" style="display:none">
 <header><h1 id="dlabel">Today<small id="dsub"></small></h1><div class="nav"><button type="button" id="prev">‹</button><button type="button" id="next">›</button><button type="button" id="ref" aria-label="Refresh">↻</button></div></header>
+<div id="refreshing" hidden role="status"><span class="spinner" aria-hidden="true"></span>Updating…</div>
 <div class="views" id="views"><button type="button" id="tabDash" class="on" aria-pressed="true">Nutrition</button><button type="button" id="tabSplit" aria-pressed="false">My Split</button></div>
 <div id="status"></div>
 <div id="dash">
