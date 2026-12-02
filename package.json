@@ -1,0 +1,21 @@
+{
+  "name": "jim-fitness-pwa",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build:data": "node scripts/build-data.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.86.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "pg": "^8.23.1",
+    "vite": "^6.0.0"
+  }
+}

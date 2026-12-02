@@ -9,7 +9,21 @@ const WEEK=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const FULL={Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Friday',Sat:'Saturday',Sun:'Sunday'};
 let plan=LS.getItem('jim_split_plan')==='break'?'break':'semester';
 let splitDay=WEEK[(new Date().getDay()+6)%7];
-const cfg=()=>({url:LS.getItem('jim_url'),key:LS.getItem('jim_key')});
+(function persistBackendFlag(){if(DEMO)return;try{const q=new URLSearchParams(location.search).get('backend');if(q==='supabase'||q==='sheet')LS.setItem('jim_data_backend',q)}catch(e){}})();
+function jimBackend(){if(DEMO)return 'sheet';try{const stored=LS.getItem('jim_data_backend');if(stored==='supabase'||stored==='sheet')return stored}catch(e){}
+if(window.JIM_DATA_BACKEND==='supabase'||window.JIM_DATA_BACKEND==='sheet')return window.JIM_DATA_BACKEND;return 'sheet'}
+let supaEpoch=0;
+function projectRef(){try{return new URL(LS.getItem('jim_supabase_url')||'').hostname.split('.')[0]||'project'}catch(e){return 'project'}}
+function supaCacheKey(){return 'jim_data:supabase:'+projectRef()+':'+(window.JIM_SUPABASE_USER||'')}
+function saveData(d){if(jimBackend()==='supabase'){if(!window.JIM_SUPABASE_USER)return;LS.setItem(supaCacheKey(),JSON.stringify(d));return}LS.setItem('jim_data',JSON.stringify(d))}
+function clearSupaCache(){supaEpoch++;window.JIM_SUPABASE_USER='';D=null;splitData=null;splitSavedAt=0;try{LS.removeItem(SPLIT_KEY)}catch(e){}try{for(let i=LS.length-1;i>=0;i--){const k=LS.key(i);if(k&&k.indexOf('jim_data:supabase:')===0)LS.removeItem(k)}}catch(e){}}
+const cfg=()=>jimBackend()==='supabase'?{url:'supabase',key:'session'}:{url:LS.getItem('jim_url'),key:LS.getItem('jim_key')};
+function paintConnect(){const supa=jimBackend()==='supabase',sheet=$('sheetConnect'),box=$('supaConnect');if(sheet)sheet.hidden=supa;if(box)box.hidden=!supa}
+async function supabaseApi(extra,c,signal){const epoch=supaEpoch,user=window.JIM_SUPABASE_USER||'';const ready=window.JIM_DATA_READY;if(ready&&typeof ready.then==='function'){await Promise.race([ready,new Promise((_,rej)=>setTimeout(()=>rej(new Error('Supabase took too long to load')),8000))])}
+if(!window.jimSupabaseApi)throw new Error((window.JIM_DATA_ERROR&&window.JIM_DATA_ERROR.message)||'Supabase is not ready');
+const data=await window.jimSupabaseApi(extra,c,signal);
+if(epoch!==supaEpoch||(window.JIM_SUPABASE_USER||'')!==user)throw new Error('account-changed');
+return data}
 let view=cfg();
 const sameConn=(a,b)=>!!a&&!!b&&a.url===b.url&&a.key===b.key;
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -59,8 +73,9 @@ function rowId(mark){return (mark.sheet||'')+'|'+mark.row+'|'+(mark.col||'')}
 function stripDoneFlags(data){Object.keys(data.plans||{}).forEach(k=>((data.plans[k].rows)||[]).forEach(r=>{r.done=false}));((data.extras&&data.extras.blocks)||[]).forEach(b=>((b.items)||[]).forEach(item=>((item.checks)||[]).forEach(c=>{c.done=false})))}
 function eachMark(data,fn){Object.keys(data.plans||{}).forEach(k=>((data.plans[k].rows)||[]).forEach(fn));((data.extras&&data.extras.blocks)||[]).forEach(b=>((b.items)||[]).forEach(item=>((item.checks)||[]).forEach(c=>{c.sheet=c.sheet||item.sheet||b.sheet;c.row=c.row||item.row;fn(c)})))}
 // Confirmed split only. Pending checks stay in memory and are written back to the last confirmed value. The token is not stored.
-function saveSplitCache(){if(DEMO||!splitData)return;const url=cfg().url;if(!url)return;try{const data=JSON.parse(JSON.stringify(splitData));eachMark(data,mark=>{const id=rowId(mark);if(desired.has(id)&&confirmed.has(id)&&desired.get(id)!==confirmed.get(id))mark.done=!!confirmed.get(id)});LS.setItem(SPLIT_KEY,JSON.stringify({v:CACHE_V,url:url,at:splitSavedAt||Date.now(),week:weekKey(new Date()),data:data}))}catch(e){}}
-function readSplitCache(){if(DEMO)return null;const url=cfg().url;if(!url)return null;let o;try{o=JSON.parse(LS.getItem(SPLIT_KEY)||'null')}catch(e){try{LS.removeItem(SPLIT_KEY)}catch(err){}return null}if(!o||typeof o!=='object'){try{LS.removeItem(SPLIT_KEY)}catch(e){}return null}if(o.v!==CACHE_V){try{LS.removeItem(SPLIT_KEY)}catch(e){}return null}if(o.url!==url||!o.data||!o.data.plans)return null;return o}
+function cacheConn(){const url=cfg().url;if(jimBackend()!=='supabase')return url;return url+':'+projectRef()+':'+(window.JIM_SUPABASE_USER||'')}
+function saveSplitCache(){if(DEMO||!splitData)return;const url=cacheConn();if(!url)return;try{const data=JSON.parse(JSON.stringify(splitData));eachMark(data,mark=>{const id=rowId(mark);if(desired.has(id)&&confirmed.has(id)&&desired.get(id)!==confirmed.get(id))mark.done=!!confirmed.get(id)});LS.setItem(SPLIT_KEY,JSON.stringify({v:CACHE_V,url:url,at:splitSavedAt||Date.now(),week:weekKey(new Date()),data:data}))}catch(e){}}
+function readSplitCache(){if(DEMO)return null;const url=cacheConn();if(!url)return null;let o;try{o=JSON.parse(LS.getItem(SPLIT_KEY)||'null')}catch(e){try{LS.removeItem(SPLIT_KEY)}catch(err){}return null}if(!o||typeof o!=='object'){try{LS.removeItem(SPLIT_KEY)}catch(e){}return null}if(o.v!==CACHE_V){try{LS.removeItem(SPLIT_KEY)}catch(e){}return null}if(o.url!==url||!o.data||!o.data.plans)return null;return o}
 function hydrateSplit(){if(splitData||DEMO)return;const o=readSplitCache();if(!o)return;try{if(o.week!==weekKey(new Date()))stripDoneFlags(o.data);splitData=coerceSplit(o.data);splitSavedAt=Number(o.at)||0;seenWeek=weekKey(new Date());if(o.week!==seenWeek)saveSplitCache()}catch(e){splitData=null;splitSavedAt=0}}
 function validDash(d){return !!d&&typeof d==='object'&&d.goals&&typeof d.goals.calories==='number'&&Array.isArray(d.food)&&Array.isArray(d.daily)&&typeof d.today==='string'}
 function readDash(){const raw=LS.getItem('jim_data');if(!raw)return null;try{const d=JSON.parse(raw);if(!validDash(d)){LS.removeItem('jim_data');return null}return d}catch(e){try{LS.removeItem('jim_data')}catch(err){}return null}}
@@ -139,7 +154,7 @@ function flushSave(mark,id,mine){if(queues.has(id))return;if(!saveAbort)saveAbor
 const job=(async()=>{try{while(acked.get(id)!==desired.get(id)){if(!sameConn(mine,cfg()))return;const want=desired.get(id);
 const q='&action=splitDone&sheet='+encodeURIComponent(mark.sheet||'')+'&row='+encodeURIComponent(String(mark.row))+'&col='+encodeURIComponent(mark.col||'')+'&done='+(want?'1':'0')+'&expect='+encodeURIComponent(mark.name||'');
 try{await api(q,mine,saveAbort.signal);if(!sameConn(mine,cfg()))return;acked.set(id,want);if(desired.get(id)!==want)continue;confirmed.set(id,want);splitMsg='';saveSplitCache();if(mode==='split')renderSplit()}
-catch(e){if(!sameConn(mine,cfg())||e.name==='AbortError')return;if(desired.get(id)!==want)continue;mark.done=!!acked.get(id);desired.set(id,mark.done);splitMsg=e.message==='unauthorized'?'Token rejected. Tap Change connection.':'Couldn’t save. That check was put back.';if(mode==='split')renderSplit();break}}}
+catch(e){if(!sameConn(mine,cfg())||e.name==='AbortError'||(e&&e.message==='account-changed'))return;if(desired.get(id)!==want)continue;mark.done=!!acked.get(id);desired.set(id,mark.done);splitMsg=jimBackend()==='supabase'?(e.message||'Could not save that check.'):(e.message==='unauthorized'?'Token rejected. Tap Change connection.':'Couldn’t save. That check was put back.');if(mode==='split')renderSplit();break}}}
 finally{queues.delete(id);if(!holdUpdating)paintStatus();if(sameConn(mine,cfg())&&pendingCount()===0)loadSplit()}})();
 queues.set(id,job)}
 function loadSplit(){
@@ -157,13 +172,15 @@ if(!data||!data.plans){splitErr='deploy';splitLoading=false;if(mode==='split')re
 if(pendingCount()>0){splitLoading=false;return 'stale'}
 splitData=coerceSplit(data);splitLoading=false;splitErr='';splitSavedAt=Date.now();saveSplitCache();
 if(mode==='split'){renderSplit();if(!holdUpdating)paintStatus()}return 'ok'}
-catch(e){if(n!==splitReq||rev!==mutRev||!sameConn(mine,cfg())||e.name==='AbortError')return 'stale';splitLoading=false;splitErr=e.message==='unauthorized'?'Token rejected. Tap Change connection and check your token.':e.message==='timeout'?'timeout':e.message;if(mode==='split')renderSplit();return 'error'}}
+catch(e){if(n!==splitReq||rev!==mutRev||!sameConn(mine,cfg())||e.name==='AbortError'||(e&&e.message==='account-changed'))return 'stale';splitLoading=false;splitErr=jimBackend()==='supabase'?(e.message||'Could not load'):(e.message==='unauthorized'?'Token rejected. Tap Change connection and check your token.':e.message==='timeout'?'timeout':e.message);if(mode==='split')renderSplit();return 'error'}}
 function setMode(next){mode=next;if(!D)return;if(mode==='split'){hydrateSplit();if(DEMO)loadSplit()}
 render();if(mode!=='split'){paintStatus();return}
 if(!splitData&&!splitErr)splitLoading=true;renderSplit();paintStatus();
 if(DEMO)return;
 if(splitFlight||holdUpdating||pendingCount()>0||!splitData||!splitSavedAt||Date.now()-splitSavedAt>=SPLIT_FRESH_MS)loadSplit()}
-async function api(extra,c,signal){if(DEMO)throw new Error('Demo mode does not contact a sheet');c=c||cfg();const u=c.url+'?api=1&key='+encodeURIComponent(c.key)+(extra||'');
+async function api(extra,c,signal){if(DEMO)throw new Error('Demo mode does not contact a sheet');
+if(jimBackend()==='supabase')return supabaseApi(extra,c,signal);
+c=c||cfg();const u=c.url+'?api=1&key='+encodeURIComponent(c.key)+(extra||'');
 const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),API_MS),onExt=()=>ctl.abort();
 if(signal){if(signal.aborted)ctl.abort();else signal.addEventListener('abort',onExt)}
 try{const r=await fetch(u,{redirect:'follow',signal:ctl.signal});const j=await r.json();if(!j.ok)throw new Error(j.error||'error');return j.data}
@@ -172,18 +189,29 @@ finally{clearTimeout(timer);if(signal)signal.removeEventListener('abort',onExt)}
 function load(){if(DEMO||!cfg().url)return Promise.resolve('ok');if(dashFlight)return dashFlight;const ctrl=new AbortController();dashAbort=ctrl;
 const job=fetchDash(ctrl.signal).finally(()=>{if(dashFlight===job){dashFlight=null;if(dashAbort===ctrl)dashAbort=null}});dashFlight=job;return job}
 async function fetchDash(signal){const mine=cfg();if(!holdUpdating&&mode!=='split')status('Updating…');let d;try{d=await api('',mine,signal);if(!sameConn(mine,cfg()))return 'stale'}
-catch(e){if(!sameConn(mine,cfg())||e.name==='AbortError')return 'stale';dashNote=e.message==='unauthorized'?'Token rejected – tap Change connection':'Offline – showing saved data';if(!holdUpdating&&mode!=='split')status(dashNote);return 'error'}
+catch(e){if(e&&e.message==='account-changed')return 'stale';if(!sameConn(mine,cfg())||e.name==='AbortError')return 'stale';dashNote=jimBackend()==='supabase'?(e.message||'Could not load'):(e.message==='unauthorized'?'Token rejected – tap Change connection':'Offline – showing saved data');if(!holdUpdating&&mode!=='split')status(dashNote);return 'error'}
 const prevFood=D&&D.food;D=d;if(window.jimNative)callNative(()=>window.jimNative.onFoodData(prevFood,d.food,d.today));view=mine;
-try{LS.setItem('jim_data',JSON.stringify(d))}catch(e){}
+try{saveData(d)}catch(e){}
 dashNote=updatedLabel(Date.now());if(!holdUpdating&&mode!=='split')status(dashNote);render();return 'ok'}
 function hide(){const s=$('splash');if(!s)return;s.style.opacity=0;setTimeout(()=>s.remove(),380)}
 function show(){$('setup').style.display='none';$('demoFail').style.display='none';$('app').style.display='block'}
 const mask=u=>{const m=/\/s\/([^/]+)\/exec/.exec(u||'');return m?'…/s/'+m[1].slice(0,4)+'…'+m[1].slice(-4)+'/exec':''};
-function setup(changing){const cur=cfg().url;$('sUrl').value='';$('sKey').value='';$('sErr').textContent='';
-$('sCur').textContent=changing&&cur?'This phone is connected to '+mask(cur)+'. Connecting a different link replaces it here.':'';
+function setup(changing){paintConnect();const supa=jimBackend()==='supabase';const cur=supa?'':cfg().url;$('sUrl').value='';$('sKey').value='';$('sErr').textContent='';
+if($('sSupaUrl')){$('sSupaUrl').value=LS.getItem('jim_supabase_url')||'';$('sSupaKey').value=LS.getItem('jim_supabase_anon_key')||'';$('sEmail').value=LS.getItem('jim_supabase_email')||'';$('sPass').value=''}
+$('sCur').textContent=supa?(changing?'This signs out of Supabase on this phone. The Google Sheet is unchanged.':''):(changing&&cur?'This phone is connected to '+mask(cur)+'. Connecting a different link replaces it here.':'');
 $('sCancel').style.display=changing&&cur?'block':'none';$('app').style.display='none';$('setup').style.display='block';scrollTo(0,0)}
 let connTry=0,connCtl=null;
-$('sGo').onclick=async()=>{if(DEMO)return;const c={url:$('sUrl').value.trim(),key:$('sKey').value.trim()};
+async function connectSupabase(){const url=$('sSupaUrl').value.trim(),key=$('sSupaKey').value.trim(),email=$('sEmail').value.trim(),password=$('sPass').value;
+if(!url||!key||!email||!password){$('sErr').textContent='Fill in the project URL, the publishable key, your email, and your password.';return}
+if(window.JIM_DATA_READY){try{await window.JIM_DATA_READY}catch(e){}}
+if(!window.jimSupabase||!window.jimSupabase.signIn){$('sErr').textContent=(window.JIM_DATA_ERROR&&window.JIM_DATA_ERROR.message)||'Supabase did not load. Stay on the Google Sheet for now.';return}
+$('sErr').textContent='Signing in…';$('sGo').disabled=true;
+try{supaEpoch++;const session=await window.jimSupabase.signIn({url:url,anonKey:key,email:email,password:password});$('sPass').value='';
+window.JIM_SUPABASE_USER=session&&session.user&&session.user.id||'';
+const d=await supabaseApi('');if(!d)throw new Error('No data came back');D=d;sel=null;view=cfg();saveData(d);show();render();status('Connected');$('sErr').textContent=''}
+catch(e){$('sErr').textContent=e.message||'Could not sign in'}
+finally{$('sGo').disabled=false}}
+$('sGo').onclick=async()=>{if(DEMO)return;if(jimBackend()==='supabase'){await connectSupabase();return}const c={url:$('sUrl').value.trim(),key:$('sKey').value.trim()};
 if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(c.url)){$('sErr').textContent='That doesn’t look like an Apps Script web app link. It should start with https://script.google.com/ and end in /exec.';return}
 if(!c.key){$('sErr').textContent='Paste the token from your own setupToken step.';return}
 if(connCtl)connCtl.abort();connCtl=new AbortController();const ctl=connCtl,tryId=++connTry;
@@ -195,7 +223,9 @@ D=d;sel=null;view={url:c.url,key:c.key};try{LS.setItem('jim_data',JSON.stringify
 catch(e){if(tryId!==connTry||e.name==='AbortError')return;$('sErr').textContent=(e.message==='unauthorized'?'Token rejected. ':'Could not connect ('+e.message+'). ')+'Check that the link and token are both from your own sheet, and that the deployment’s access is set to Anyone.'}
 finally{if(tryId===connTry)$('sGo').disabled=false}};
 $('sCancel').onclick=()=>{connTry++;if(connCtl){connCtl.abort();connCtl=null}$('sGo').disabled=false;show();if(mode==='split')hydrateSplit();render();if(mode==='split'){renderSplit();paintStatus()}};
-$('reset').onclick=()=>{if(DEMO){location.href=location.pathname;return}splitData=null;splitErr='';splitMsg='';setup(true)};
+$('reset').onclick=()=>{if(DEMO){location.href=location.pathname;return}
+if(jimBackend()==='supabase'){const done=window.jimSupabase&&window.jimSupabase.signOut?window.jimSupabase.signOut():Promise.resolve();Promise.resolve(done).finally(()=>{clearSupaCache();splitErr='';splitMsg='';setup(true)});return}
+splitData=null;splitErr='';splitMsg='';setup(true)};
 $('prev').onclick=()=>{sel=shift(sel,-1);render()};$('next').onclick=()=>{if(sel<D.today){sel=shift(sel,1);render()}};
 $('ref').onclick=beginRefresh;
 $('tabDash').onclick=()=>setMode('dash');$('tabSplit').onclick=()=>setMode('split');
@@ -209,7 +239,7 @@ document.querySelectorAll('.qa button').forEach(b=>b.onclick=async()=>{const f=b
 if(DEMO){$('msg').textContent='Demo mode – nothing is saved';inp.value='';return}
 if(!sameConn(view,cfg())){$('msg').textContent='Connection changed. Reloading…';location.reload();return}
 const mine={url:view.url,key:view.key};
-$('msg').textContent='Saving…';try{const d=await api('&action=add&date='+sel+'&field='+f+'&value='+v,mine);if(!sameConn(mine,cfg())){location.reload();return}D=d;LS.setItem('jim_data',JSON.stringify(D));inp.value='';$('msg').textContent=f==='weight'?'Weight logged ✓':'Water added ✓';render()}catch(e){$('msg').textContent='Could not save: '+e.message}});
+$('msg').textContent='Saving…';try{const d=await api('&action=add&date='+sel+'&field='+f+'&value='+v,mine);if(!sameConn(mine,cfg())){location.reload();return}D=d;saveData(d);inp.value='';$('msg').textContent=f==='weight'?'Weight logged ✓':'Water added ✓';render()}catch(e){if(e&&e.message==='account-changed')return;$('msg').textContent='Could not save: '+e.message}});
 function rollClock(){const day=todayKey(),wk=weekKey(new Date());let moved=false;if(day!==todaySeen){if(splitDay===todaySeen)splitDay=day;todaySeen=day;moved=true}if(wk!==seenWeek){seenWeek=wk;if(splitData){stripDoneFlags(splitData);desired.clear();confirmed.clear();acked.clear();moved=true;saveSplitCache()}}if(moved&&mode==='split')renderSplit()}
 document.addEventListener('visibilitychange',()=>{if(document.hidden||DEMO)return;rollClock();load();if(mode==='split')loadSplit()});setInterval(()=>{if(!document.hidden&&!DEMO){load();if(mode==='split')loadSplit()}},60000);
 addEventListener('storage',e=>{if(DEMO)return;if(e.key==='jim_url'||e.key==='jim_key')location.reload()});
@@ -218,8 +248,16 @@ if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.
 if(DEMO){const go=()=>{if(!window.JIM_DEMO){$('setup').style.display='none';$('app').style.display='none';$('demoFail').style.display='block';setTimeout(hide,200);return}D=window.JIM_DEMO;show();render();dashNote='Sample data · demo mode';status(dashNote);$('reset').textContent='Exit demo';setTimeout(hide,200)};
 $('demoRetry').onclick=()=>location.reload();$('demoExit').onclick=()=>{location.href=location.pathname};
 if(window.JIM_DEMO)go();else{const sc=document.createElement('script');sc.src='demo.js';sc.onload=sc.onerror=go;document.head.appendChild(sc)}return}
-const cached=readDash();
+function bootSheet(){const cached=readDash();
 if(!cfg().url){setup(false);setTimeout(hide,500);return}
 show();hydrateSplit();const food=load();loadSplit();
-if(cached){view=cfg();D=cached;const t=iso(new Date());if(D.today!==t)D.today=t;render();setTimeout(hide,250)}else food.finally(()=>setTimeout(hide,150))
+if(cached){view=cfg();D=cached;const t=iso(new Date());if(D.today!==t)D.today=t;render();setTimeout(hide,250)}else food.finally(()=>setTimeout(hide,150))}
+async function bootSupabase(){try{if(window.JIM_DATA_READY)await window.JIM_DATA_READY;const uid=window.jimSupabase&&window.jimSupabase.userId?await window.jimSupabase.userId():'';
+window.JIM_SUPABASE_USER=uid||'';if(!uid){setup(false);setTimeout(hide,500);return}show();hydrateSplit();
+const cached=LS.getItem(supaCacheKey());if(cached){try{const parsed=JSON.parse(cached);if(validDash(parsed)){D=parsed;view=cfg();render()}}catch(e){}}
+const epoch=supaEpoch;const d=await supabaseApi('');if(epoch!==supaEpoch)return;D=d;view=cfg();saveData(d);dashNote=updatedLabel(Date.now());render();status(dashNote);setTimeout(hide,250);if(mode==='split')loadSplit()}
+catch(e){if(e&&e.message==='account-changed')return;setup(false);$('sErr').textContent=e.message||'Could not reach Supabase';setTimeout(hide,500)}}
+function start(){if(jimBackend()==='supabase'){bootSupabase();return}bootSheet()}
+const ready=window.JIM_DATA_READY;
+if(ready&&typeof ready.then==='function')Promise.race([ready,new Promise(r=>setTimeout(r,2000))]).then(start);else start();
 })();

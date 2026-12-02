@@ -7,6 +7,32 @@ on:
 permissions:
   contents: read
 jobs:
+  db:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: jim_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Postgres integration tests
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jim_test
+        run: |
+          npm ci
+          node --test test/integration.test.mjs
   check:
     runs-on: ubuntu-latest
     steps:
@@ -14,6 +40,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Test Supabase scaffolding
+        run: |
+          npm ci
+          npm run build:data
+          git diff --exit-code -- src/data/jim-data.js
+          npm test
       - name: Validate HTML
         run: npx --yes html-validate@8 "**/*.html"
       - name: Check links
@@ -31,14 +63,23 @@ jobs:
           import { readFileSync } from 'node:fs';
           const b = await chromium.launch(); const p = await b.newPage();
           const errs = [];
+          const supaHits = [];
           const appSrc = readFileSync('app.js', 'utf8');
           if (!appSrc.includes('window.jimNative.onExerciseChecked()')) errs.push('iOS exercise hook missing');
           if (!appSrc.includes('window.jimNative.onFoodData')) errs.push('iOS food hook missing');
           if (!appSrc.includes('new AbortController()') || !appSrc.includes('API_MS=15000')) errs.push('request timeout missing');
           p.on('pageerror', e => errs.push(e.message));
           p.on('console', m => m.type() === 'error' && errs.push(m.text()));
+          p.on('request', req => {
+            const url = req.url();
+            if (url.includes('supabase.co') || url.includes('jim-data.js')) supaHits.push(url);
+          });
           const r = await p.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
           if (!r.ok()) errs.push('HTTP ' + r.status());
+          await p.waitForSelector('#sheetConnect', { state: 'visible', timeout: 5000 });
+          if (await p.locator('#supaConnect').isVisible()) errs.push('Supabase connect form is visible on the default sheet screen');
+          if (!(await p.locator('#sUrl').isVisible())) errs.push('Sheet link field is hidden');
+          if (supaHits.length) errs.push('Default page loaded Supabase ' + supaHits.join(' '));
           await p.close();
 
           const demo = await b.newContext({ viewport: { width: 390, height: 844 } });
@@ -86,6 +127,10 @@ jobs:
           livePage.on('pageerror', e => errs.push('live ' + e.message));
           livePage.on('console', m => m.type() === 'error' && errs.push('live ' + m.text()));
           let writes = 0;
+          livePage.on('request', req => {
+            const url = req.url();
+            if (url.includes('supabase.co') || url.includes('jim-data.js')) errs.push('sheet mode called Supabase');
+          });
           const doneByRow = {};
           await livePage.route('**/*', async route => {
             const url = route.request().url();
@@ -150,6 +195,25 @@ jobs:
           if (!cachedDone) errs.push('Check state was not cached for this connection');
           if (await livePage.evaluate(() => { const raw = localStorage.getItem('jim_split') || ''; const secret = localStorage.getItem('jim_key') || ''; return !!(secret && raw.indexOf(secret) >= 0); })) errs.push('split cache contains the connection secret');
           await live.close();
+
+          const supaCtx = await b.newContext();
+          const supaPage = await supaCtx.newPage();
+          const optInHits = [];
+          supaPage.on('pageerror', e => errs.push('supa ' + e.message));
+          supaPage.on('console', m => m.type() === 'error' && errs.push('supa ' + m.text()));
+          supaPage.on('request', req => {
+            const url = req.url();
+            if (url.includes('script.google.com') || url.includes('supabase.co')) optInHits.push(url);
+          });
+          await supaPage.goto('http://localhost:8080/?backend=supabase', { waitUntil: 'networkidle' });
+          await supaPage.waitForSelector('#supaConnect', { state: 'visible', timeout: 8000 });
+          if (await supaPage.locator('#sheetConnect').isVisible()) errs.push('Sheet form still visible in supabase mode');
+          if (!(await supaPage.locator('#sSupaUrl').isVisible())) errs.push('Supabase URL field is hidden');
+          const supaText = await supaPage.locator('#setup').innerText();
+          if (!supaText.includes('Publishable or anon key')) errs.push('Supabase connect copy is missing');
+          if (supaText.includes('/exec')) errs.push('Supabase connect screen still shows the sheet link');
+          if (optInHits.length) errs.push('Supabase setup contacted a backend ' + optInHits.join(' '));
+          await supaCtx.close();
 
           const WEEKDAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
           function sheetData(name, done){

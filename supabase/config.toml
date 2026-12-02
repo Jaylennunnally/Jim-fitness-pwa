@@ -1,0 +1,6 @@
+# Local CLI metadata only. No project ref, password, or API key.
+# Link a real project with `supabase link` when you are ready to push.
+project_id = "jim-fitness"
+
+[db]
+major_version = 15

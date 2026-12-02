@@ -1,0 +1,46 @@
+{
+  "dashboard": {
+    "today": "2026-12-02",
+    "goals": { "calories": 2400, "protein": 180, "carbs": 240, "fat": 75 },
+    "food": [
+      { "date": "2026-12-01", "meal": "Breakfast", "item": "Oats", "brand": "Quaker", "servings": 2, "cal": 300, "p": 10, "c": 54, "f": 6 },
+      { "date": "2026-12-02", "meal": "Lunch", "item": "Chicken rice bowl", "brand": "", "servings": 1, "cal": 610, "p": 48, "c": 72, "f": 12 }
+    ],
+    "daily": [
+      { "date": "2026-12-01", "weight": 182.4, "water": 2.5 }
+    ]
+  },
+  "split": {
+    "plans": {
+      "semester": {
+        "banner": "Push pull legs",
+        "rows": [
+          { "day": "Mon", "focus": "Heavy Legs", "n": "1", "name": "Back squat", "sets": "4x6-8", "rest": "2-3 min", "notes": "", "done": true },
+          { "day": "", "focus": "", "n": "2", "name": "Romanian deadlift", "sets": "3x8", "rest": "2 min", "notes": "Soft knees", "done": false }
+        ]
+      },
+      "break": { "banner": "Easier week", "rows": [] }
+    },
+    "extras": {
+      "banner": "Abs",
+      "blocks": [
+        {
+          "title": "Abs circuit",
+          "kind": "checks",
+          "columns": ["Mon", "Wed"],
+          "items": [
+            {
+              "name": "Hanging leg raise",
+              "meta": "40s",
+              "note": "",
+              "checks": [
+                { "col": "Mon", "done": true },
+                { "col": "Wed", "done": false }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

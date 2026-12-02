@@ -1,0 +1,170 @@
+# Move JIM onto Supabase
+
+The phone still uses your Google Sheet until the last step. This adds a second place for the same data. You can stop at any step and the app you use today keeps working.
+
+Do this on a computer, with a password manager open. Plan on a quiet half hour. The database password and the secret key go in the password manager. They do not go in the phone, and they do not go in GitHub.
+
+Checked against Supabase's own docs on 2 December 2026:
+
+- [Pricing](https://supabase.com/pricing)
+- [Billing](https://supabase.com/docs/guides/platform/billing-on-supabase)
+- [Free project pausing](https://supabase.com/docs/guides/platform/free-project-pausing)
+- [API keys](https://supabase.com/docs/guides/getting-started/api-keys)
+- [Regions](https://supabase.com/docs/guides/platform/regions)
+
+## 1. Make the account
+
+1. Open [supabase.com](https://supabase.com).
+2. Choose **Start your project** and sign in with GitHub. Email is fine too.
+3. Stay on the **Free** plan. The pricing page lists Free at **$0**. Supabase's billing docs say a **credit card is required for paid plans**. If a screen asks for a card, that screen is for a paid plan. Go back and leave the plan on Free.
+
+## 2. Make the project
+
+1. Choose **New project**.
+2. Name it `jim`. Pick the organization you just made if it asks.
+3. Database password: choose **Generate a password**, or type a long one yourself. Save it in your password manager. Supabase shows this password once.
+4. Region: open the region list and choose the specific region **East US (North Virginia)**. That is `us-east-1`. The region cannot be changed later.
+5. Choose **Create new project**. Wait until the dashboard finishes setting up. That is usually under a couple of minutes.
+
+## 3. Copy the URL and the two keys
+
+1. In the project, open **Project Settings → API Keys**. Older screens call this **Settings → API**. Same page.
+2. Copy the **Project URL**. It looks like `https://abcdefgh.supabase.co`.
+3. Copy the **publishable** key (`sb_publishable_…`). On an older project this row is named **anon** / **public**. This is the key the phone is allowed to have. Row Level Security still hides everyone else's rows.
+4. Copy the **secret** key (`sb_secret_…`). On an older project this row is named **service_role**. Save it in the password manager.
+
+The secret key can read and write every row. It stays in `.env` on your computer. It never goes in the phone, in `VITE_` variables, or in a commit.
+
+## 4. Create the tables
+
+1. Open **SQL Editor → New query**.
+2. Open `supabase/migrations/0001_init.sql` from this repo. Select the whole file and copy it.
+3. Paste it into the query and choose **Run**.
+4. You should see success, with no error at the bottom.
+5. New query again. Paste `supabase/migrations/0002_security_and_history.sql` and run that too. You should see success.
+6. If the dry run says it could not compare with Supabase, or extras did not land, paste `supabase/migrations/0003_import_extras_and_diff.sql` and run that as well. Then run the import command again. It fills only the missing rows.
+
+Run each file once, 0001 first, then 0002. If the editor says the tables already exist, that file was already applied.
+
+Optional, if you already use the Supabase CLI: `supabase link` this project, then `supabase db push`. If that command complains, use the SQL editor above. The result is the same.
+
+## 5. Create your user
+
+1. Open **Authentication → Users → Add user**.
+2. Type the email and password you want to sign in with. Save the password in the password manager.
+3. Turn on **Auto Confirm** so you can sign in without waiting for an email.
+4. Create the user. Copy the **UID** (the long id with dashes). That is `JIM_USER_ID`. It is not the database password.
+
+Sign in with Apple comes later. The tables already point at Supabase Auth, so Apple can be switched on in **Authentication → Providers** without a new database. Leave it off for now.
+
+## 6. Fill in `.env` on your computer
+
+In the project folder:
+
+```bash
+npm install
+cp .env.example .env
+```
+
+Open `.env` and paste the real values. Leave `VITE_DATA_BACKEND=sheet` and `DATA_BACKEND=sheet` for now.
+
+| Name | What to paste |
+| --- | --- |
+| `SUPABASE_URL` and `VITE_SUPABASE_URL` | Project URL |
+| `VITE_SUPABASE_ANON_KEY` | Publishable or anon key |
+| `SUPABASE_SECRET_KEY` | Secret or service_role key |
+| `JIM_SHEET_URL` | The `/exec` link already on your phone |
+| `JIM_SHEET_KEY` | The token from `setupToken` |
+| `JIM_USER_ID` | The UID from step 5 |
+
+`.env` is gitignored. `git status` should not list it.
+
+No `/exec` link handy? In the sheet, **File → Download → Comma-separated values** for each tab (Food Log, Daily Log, Goals or This Week, Semester Split, Break Split, Abs & Extras). Put the CSV files in one folder.
+
+## 7. Dry run, then import
+
+Dry run (writes nothing):
+
+```bash
+node scripts/migrate-from-sheet.mjs
+```
+
+CSV folder instead of the `/exec` link:
+
+```bash
+node scripts/migrate-from-sheet.mjs --csv /path/to/the/folder
+```
+
+You should see JSON with `"dryRun": true` and a `counts` block: meals, foods, days, exercises. Read the `warnings` list. A warning means a row was skipped or My Split was not on the deployed web app yet.
+
+When the counts look like your sheet, and `warnings` is empty, write for real:
+
+```bash
+node scripts/migrate-from-sheet.mjs --commit
+```
+
+You should see `"wrote": true` and a `batchId`. A warning, or a source with no meals or no goals, stops the write. Nothing is deleted. Running it again updates imported rows you have not edited in Supabase since the import. Rows you added in the app stay. If those app rows already exist, the write stops until you pass `--force`.
+
+`--prune` is off unless you pass it. It is the only flag that removes imported rows that are no longer in the sheet, and it still keeps a row you edited in Supabase.
+
+The sheet checkboxes have no date. Pass `--date YYYY-MM-DD` only when you want those checks stored on that day. Without it, the plan is copied and the checks are not.
+
+To undo one import:
+
+```bash
+node scripts/migrate-from-sheet.mjs --rollback THE-BATCH-ID
+```
+
+That removes rows that import created, and puts back rows it changed, when you have not edited them since.
+
+In the Supabase **Table Editor**, open `meal_entries` and `exercises`. You should see your food and your lifts.
+
+The sheet's one calorie goal is stored from your first logged day, so older days still have a target. To change the goal later, add a new `macro_targets` row with a new effective date. Days on or after that date use the new goal.
+
+Weight on a day is replaced when you log it again. Water is added to that day's total. That matches the Quick add buttons (Log weight, Add water).
+
+## 8. Flip the flag, when you are ready
+
+The live site does not have this code until this pull request is merged. Review it first. Leave it unmerged until you want the phone to be able to switch.
+
+After it is on `main`:
+
+1. On the phone, open `https://jaylennunnally.github.io/Jim-fitness-pwa/?backend=supabase`
+2. You should see **Project URL**, **Publishable or anon key**, **Email**, and **Password**. You should not see the `/exec` box.
+3. Paste the project URL and the publishable (anon) key. Sign in with the email and password from step 5.
+4. Nutrition and My Split should load from Supabase. Checking an exercise writes back to Supabase.
+
+To use the Google Sheet again, open `https://jaylennunnally.github.io/Jim-fitness-pwa/?backend=sheet`. The sheet was never deleted.
+
+To try it on your computer before merging, set `VITE_DATA_BACKEND=supabase` in `.env` and run `npm run dev`. Open the local address Vite prints. GitHub Pages is unchanged until you merge.
+
+## Free plan limits
+
+These are the Free plan numbers from the pages linked at the top, as of 2 December 2026. Check those pages again before you rely on a number. Supabase has changed them before.
+
+| Limit | Free plan |
+| --- | --- |
+| Price | $0. A card is for paid plans. |
+| Active projects | 2. Paused projects do not count. |
+| Database | 500 MB per project, shared CPU, 500 MB RAM |
+| Egress | 5 GB per month, plus 5 GB cached egress |
+| File storage | 1 GB |
+| Monthly active users | 50,000 |
+| API requests | Unlimited |
+| Edge Functions | 500,000 invocations / month |
+| Realtime | 2 million messages / month, 200 peak connections |
+| Automatic backups | Not included |
+
+A free project **pauses after about a week** without enough database activity. Supabase emails a warning about a week before, then a confirmation when it pauses. A few real database requests a day over that week are usually enough to keep it awake. Opening the project in the dashboard also counts as activity.
+
+A paused project can be restored for **up to a year**: open it and choose **Resume project**. The data comes back. There are no automatic backups on Free, so keep the Google Sheet until you have used Supabase for a while and you trust it.
+
+One person, or a small App Store launch, stays inside these limits. If the dashboard shows a quota warning, stop and read it before you upgrade.
+
+## Not in this change
+
+- The phone's default is still the Google Sheet.
+- Sign in with Apple is not turned on.
+- The reminder card is a table (`reminders`) only. The screen does not show it yet.
+- An MCP connector for Claude, ChatGPT, Grok, or Copilot is not built yet. The tables and Row Level Security are the base for that.
+- Nothing here was run against a live Supabase project. The SQL was checked for the tables and policies, and the import was checked with sample JSON and CSV only.
