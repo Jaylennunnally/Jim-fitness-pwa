@@ -82,5 +82,7 @@ export async function hasSession() {
 export async function query(extra) {
   const current = getClient();
   if (!current) throw new Error('Add your Supabase project URL and publishable key first.');
-  return createRepository(current).handle(extra);
+  const repo = createRepository(current);
+  if (extra && typeof extra === 'object') return repo.mutate(extra);
+  return repo.handle(extra);
 }

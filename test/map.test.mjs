@@ -14,6 +14,7 @@ import {
   parseAction,
   parseCsv,
   parseSetsReps,
+  extraSection,
   toDashboard,
   toSplitPayload
 } from '../src/data/mapSheet.js';
@@ -61,7 +62,9 @@ test('dashboard and split payloads match the shape the phone already renders', (
     daily: plan.dailyLogs
   }, '2026-12-02');
   assert.equal(dash.goals.protein, 180);
+  assert.equal(dash.goals.asOf, '2026-12-01');
   assert.equal(dash.food[0].item, 'Oats');
+  assert.equal(dash.food[0].id, '');
   assert.equal(dash.food[0].cal, 300);
   assert.equal(dash.daily[0].weight, 182.4);
   const splitId = 'split-1';
@@ -86,11 +89,23 @@ test('dashboard and split payloads match the shape the phone already renders', (
     extraChecks: [{ item_id: 'i1', item_legacy_key: 'item|1', weekday: 1, done: true }]
   });
   assert.equal(payload.plans.semester.rows[0].name, 'Back squat');
+  assert.equal(payload.plans.semester.rows[0].id, exerciseId);
+  assert.equal(payload.plans.semester.rows[0].dayId, dayId);
   assert.equal(payload.plans.semester.rows[0].sets, '4x6-8');
   assert.equal(payload.plans.semester.rows[0].done, true);
   assert.equal(payload.plans.semester.rows[0].sheet, 'Semester Split');
   assert.equal(payload.extras.banner, 'Abs');
+  assert.equal(payload.extras.blocks[0].id, 'b1');
+  assert.equal(payload.extras.blocks[0].items[0].id, 'i1');
   assert.equal(payload.extras.blocks[0].items[0].checks[0].col, 'Mon');
+});
+
+test('extra blocks sort into abs, cardio, and everything else', () => {
+  assert.equal(extraSection('Abs circuit'), 'abs');
+  assert.equal(extraSection('Cardio'), 'cardio');
+  assert.equal(extraSection('Easy bike'), 'cardio');
+  assert.equal(extraSection('Pushup finisher'), 'extra');
+  assert.equal(extraSection('Targets'), 'extra');
 });
 
 test('two daily rows on the same date stay one row and show up as a duplicate', () => {

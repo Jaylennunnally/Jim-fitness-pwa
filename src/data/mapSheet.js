@@ -66,6 +66,14 @@ export function weekdayName(number) {
   return WEEKDAYS[Number(number) - 1] || '';
 }
 
+// Cardio, abs, and the other extras. The phone uses the same words.
+export function extraSection(title) {
+  const text = String(title || '').toLowerCase();
+  if (/\b(cardio|conditioning|treadmill|bike|run|jog)\b/.test(text)) return 'cardio';
+  if (/\b(abs|core)\b/.test(text)) return 'abs';
+  return 'extra';
+}
+
 export function parseSetsReps(label) {
   const text = String(label || '').trim();
   const pair = text.match(/^(\d+)\s*[x×]\s*(.+)$/i);
@@ -558,7 +566,8 @@ function goalFor(targets, today) {
     calories: chosen ? Number(chosen.calories) || 0 : 0,
     protein: chosen ? Number(chosen.protein) || 0 : 0,
     carbs: chosen ? Number(chosen.carbs) || 0 : 0,
-    fat: chosen ? Number(chosen.fat) || 0 : 0
+    fat: chosen ? Number(chosen.fat) || 0 : 0,
+    asOf: chosen ? String(chosen.effective_date) : ''
   };
 }
 
@@ -569,6 +578,8 @@ export function toDashboard(rows, today = localToday()) {
     today,
     goals: goalFor(rows.targets || rows.macroTargets || [], today),
     food: meals.map(row => ({
+      id: row.id || '',
+      foodId: row.food_id || row.foodId || '',
       date: row.eaten_on || row.date,
       meal: row.meal_slot || row.meal || 'Other',
       item: row.name || row.item || '',
@@ -614,16 +625,18 @@ export function toSplitPayload(rows) {
     if (!split) continue;
     const sheet = mode === 'break' ? 'Break Split' : 'Semester Split';
     const modeDays = days
-      .filter(day => day.split_id === split.id || day.split_legacy_key === split.legacy_key)
+      .filter(day => day.split_id === split.id || (day.split_legacy_key && day.split_legacy_key === split.legacy_key))
       .sort((a, b) => a.sort_order - b.sort_order);
     const flat = [];
     for (const day of modeDays) {
       const weekday = weekdayName(day.weekday);
       const list = exercises
-        .filter(item => item.split_day_id === day.id || item.split_day_legacy_key === day.legacy_key)
+        .filter(item => item.split_day_id === day.id || (item.split_day_legacy_key && item.split_day_legacy_key === day.legacy_key))
         .sort((a, b) => a.sort_order - b.sort_order);
       list.forEach(exercise => {
         flat.push({
+          id: exercise.id || '',
+          dayId: day.id || '',
           sheet,
           row: syntheticRow(day.weekday || 0, exercise.sort_order),
           col: 'Done',
@@ -650,14 +663,16 @@ export function toSplitPayload(rows) {
     .sort((a, b) => a.sort_order - b.sort_order)
     .map(block => {
       const blockItems = items
-        .filter(item => item.block_id === block.id || item.block_legacy_key === block.legacy_key)
+        .filter(item => item.block_id === block.id || (item.block_legacy_key && item.block_legacy_key === block.legacy_key))
         .sort((a, b) => a.sort_order - b.sort_order)
         .map(item => {
           const itemChecks = checks
-            .filter(check => check.item_id === item.id || check.item_legacy_key === item.legacy_key)
+            .filter(check => check.item_id === item.id || (check.item_legacy_key && check.item_legacy_key === item.legacy_key))
             .sort((a, b) => a.weekday - b.weekday)
             .map(check => ({ col: weekdayName(check.weekday), done: !!check.done }));
           return {
+            id: item.id || '',
+            blockId: block.id || item.block_id || '',
             sheet: 'Abs & Extras',
             row: syntheticRow(block.sort_order, item.sort_order),
             name: item.name,
@@ -674,6 +689,7 @@ export function toSplitPayload(rows) {
       }
       columns.sort((a, b) => WEEKDAYS.indexOf(a) - WEEKDAYS.indexOf(b));
       return {
+        id: block.id || '',
         title: block.title || '',
         kind: block.kind === 'checks' || columns.length ? (block.kind || 'checks') : 'info',
         columns,

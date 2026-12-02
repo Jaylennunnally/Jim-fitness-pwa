@@ -3,17 +3,20 @@
 //   action=add      log weight (replace) or add water for a date
 //   action=split    semester / break plans plus extras
 //   action=splitDone  check an exercise or an extra
-// Reminders, foods, and meals are here for the later sign-in and AI connector.
-// They are not on the sheet screen yet.
+// Editing (meals, foods, goals, split days, exercises, extras) is Supabase-only.
+// The sheet screen keeps the original actions.
 
 import {
+  extraSection,
   lbToKg,
   localToday,
   nextDaily,
   parseAction,
+  parseSetsReps,
   parseSyntheticRow,
   toDashboard,
   toSplitPayload,
+  weekdayName,
   weekdayNumber
 } from './mapSheet.js';
 
@@ -45,12 +48,24 @@ export function createRepository(supabase, { today = localToday } = {}) {
 
   async function dashboard() {
     const day = today();
-    const [targets, meals, daily] = await Promise.all([
+    const [targets, meals, daily, foods] = await Promise.all([
       selectAll(() => supabase.from('macro_targets').select('effective_date, calories, protein, carbs, fat').order('effective_date', { ascending: true })),
-      selectAll(() => supabase.from('meal_entries').select('eaten_on, meal_slot, name, brand, servings, calories, protein, carbs, fat').order('eaten_on', { ascending: true })),
-      selectAll(() => supabase.from('daily_logs').select('log_date, weight_lb, weight_kg, water_l').order('log_date', { ascending: true }))
+      selectAll(() => supabase.from('meal_entries').select('id, eaten_on, meal_slot, food_id, name, brand, servings, calories, protein, carbs, fat').order('eaten_on', { ascending: true })),
+      selectAll(() => supabase.from('daily_logs').select('log_date, weight_lb, weight_kg, water_l').order('log_date', { ascending: true })),
+      selectAll(() => supabase.from('foods').select('id, name, brand, serving_label, calories, protein, carbs, fat').order('name', { ascending: true }))
     ]);
-    return toDashboard({ targets, meals, daily }, day);
+    const view = toDashboard({ targets, meals, daily }, day);
+    view.library = foods.map(row => ({
+      id: row.id,
+      name: row.name || '',
+      brand: row.brand || '',
+      serving: row.serving_label || '1 serving',
+      calories: Number(row.calories) || 0,
+      protein: Number(row.protein) || 0,
+      carbs: Number(row.carbs) || 0,
+      fat: Number(row.fat) || 0
+    }));
+    return view;
   }
 
   async function add(action) {
@@ -248,6 +263,343 @@ export function createRepository(supabase, { today = localToday } = {}) {
     return data;
   }
 
+  function num(value, label, min, max) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) throw new Error(label + ' needs a number');
+    if (n < min || n > max) throw new Error(label + ' is out of range');
+    return Math.round(n * 1000) / 1000;
+  }
+
+  function requiredText(value, label, max) {
+    const text = String(value || '').trim();
+    if (!text) throw new Error(label + ' is required');
+    if (text.length > max) throw new Error(label + ' is too long');
+    return text;
+  }
+
+  function clip(value, max) {
+    return String(value || '').trim().slice(0, max);
+  }
+
+  function normalizeDays(days) {
+    const out = [];
+    for (const day of days || []) {
+      const name = weekdayName(weekdayNumber(day));
+      if (name && !out.includes(name)) out.push(name);
+    }
+    return out;
+  }
+
+  async function saveGoals(body) {
+    const user = await requireUser();
+    const date = body.date || today();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error('bad date');
+    const { error } = await supabase.from('macro_targets').upsert({
+      user_id: user.id,
+      effective_date: date,
+      calories: num(body.calories, 'Calories', 0, 20000),
+      protein: num(body.protein, 'Protein', 0, 2000),
+      carbs: num(body.carbs, 'Carbs', 0, 2000),
+      fat: num(body.fat, 'Fat', 0, 2000)
+    }, { onConflict: 'user_id,effective_date' });
+    throwIf(error);
+  }
+
+  async function saveMeal(body) {
+    const user = await requireUser();
+    const date = body.date;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error('bad date');
+    const row = {
+      user_id: user.id,
+      eaten_on: date,
+      meal_slot: requiredText(body.meal || 'Other', 'Meal', 40),
+      food_id: body.foodId || null,
+      name: requiredText(body.name, 'Name', 200),
+      brand: clip(body.brand, 200),
+      servings: num(body.servings == null || body.servings === '' ? 1 : body.servings, 'Servings', 0.001, 100),
+      calories: num(body.calories || 0, 'Calories', 0, 20000),
+      protein: num(body.protein || 0, 'Protein', 0, 2000),
+      carbs: num(body.carbs || 0, 'Carbs', 0, 2000),
+      fat: num(body.fat || 0, 'Fat', 0, 2000)
+    };
+    if (body.id) {
+      const { error } = await supabase.from('meal_entries').update(row).eq('id', body.id);
+      throwIf(error);
+      return;
+    }
+    row.source = 'app';
+    row.client_mutation_id = body.clientMutationId || null;
+    const query = row.client_mutation_id
+      ? supabase.from('meal_entries').upsert(row, { onConflict: 'user_id,client_mutation_id' })
+      : supabase.from('meal_entries').insert(row);
+    const { error } = await query.select('id').single();
+    throwIf(error);
+  }
+
+  async function deleteMeal(id) {
+    await requireUser();
+    if (!id) throw new Error('That meal is missing');
+    const { error } = await supabase.from('meal_entries').delete().eq('id', id);
+    throwIf(error);
+  }
+
+  function foodRow(user, body) {
+    return {
+      user_id: user.id,
+      name: requiredText(body.name, 'Name', 200),
+      brand: clip(body.brand, 200),
+      serving_label: clip(body.serving || '1 serving', 80) || '1 serving',
+      calories: num(body.calories || 0, 'Calories', 0, 20000),
+      protein: num(body.protein || 0, 'Protein', 0, 2000),
+      carbs: num(body.carbs || 0, 'Carbs', 0, 2000),
+      fat: num(body.fat || 0, 'Fat', 0, 2000)
+    };
+  }
+
+  async function saveFood(body) {
+    const user = await requireUser();
+    const row = foodRow(user, body);
+    if (body.id) {
+      const { error } = await supabase.from('foods').update(row).eq('id', body.id);
+      throwIf(error);
+      return;
+    }
+    const { error } = await supabase.from('foods').insert(row).select('id').single();
+    throwIf(error);
+  }
+
+  async function deleteFood(id) {
+    await requireUser();
+    if (!id) throw new Error('That food is missing');
+    const { error } = await supabase.from('foods').delete().eq('id', id);
+    throwIf(error);
+  }
+
+  async function splitByMode(mode) {
+    if (mode !== 'semester' && mode !== 'break') throw new Error('unknown split');
+    const { data, error } = await supabase.from('splits').select('id, mode').eq('mode', mode).is('archived_at', null).limit(1);
+    throwIf(error);
+    const splitRow = data && data[0];
+    if (!splitRow) throw new Error('That split is not in Supabase yet');
+    return splitRow;
+  }
+
+  async function dayByWeekday(splitId, weekday, titleIfCreate, userId) {
+    const { data, error } = await supabase.from('split_days').select('id, title, weekday, sort_order').eq('split_id', splitId).eq('weekday', weekday).maybeSingle();
+    throwIf(error);
+    if (data) return data;
+    if (titleIfCreate == null) throw new Error('That day is not on this split yet');
+    const { data: created, error: insertError } = await supabase.from('split_days').insert({
+      user_id: userId,
+      split_id: splitId,
+      weekday,
+      sort_order: weekday,
+      title: titleIfCreate
+    }).select('id, title, weekday, sort_order').single();
+    throwIf(insertError);
+    return created;
+  }
+
+  async function saveDay(body) {
+    const user = await requireUser();
+    const weekday = weekdayNumber(body.day || body.weekday);
+    if (!weekday) throw new Error('Pick a day');
+    const title = requiredText(body.title, 'Focus', 80);
+    const plan = await splitByMode(body.mode);
+    const day = await dayByWeekday(plan.id, weekday, title, user.id);
+    if (day.title === title) return;
+    const { error } = await supabase.from('split_days').update({ title }).eq('id', day.id);
+    throwIf(error);
+  }
+
+  async function nextSort(table, column, id) {
+    const { data, error } = await supabase.from(table).select('sort_order').eq(column, id).order('sort_order', { ascending: false }).limit(1);
+    throwIf(error);
+    return data && data[0] ? Number(data[0].sort_order) + 1 : 0;
+  }
+
+  async function saveExercise(body) {
+    const user = await requireUser();
+    const weekday = weekdayNumber(body.day || body.weekday);
+    if (!weekday) throw new Error('Pick a day');
+    const name = requiredText(body.name, 'Exercise', 200);
+    const setsLabel = clip(body.sets, 80);
+    const parsed = parseSetsReps(setsLabel);
+    const patch = {
+      name,
+      sets_label: setsLabel,
+      sets: parsed.sets,
+      reps: parsed.reps,
+      rest: clip(body.rest, 80),
+      notes: clip(body.notes, 400)
+    };
+    if (body.id) {
+      const { error } = await supabase.from('exercises').update(patch).eq('id', body.id);
+      throwIf(error);
+      return;
+    }
+    const plan = await splitByMode(body.mode);
+    const day = await dayByWeekday(plan.id, weekday, clip(body.focus, 80) || weekdayName(weekday), user.id);
+    const sort = await nextSort('exercises', 'split_day_id', day.id);
+    const { error } = await supabase.from('exercises').insert({
+      ...patch,
+      user_id: user.id,
+      split_day_id: day.id,
+      sort_order: sort,
+      number_label: String(sort + 1)
+    }).select('id').single();
+    throwIf(error);
+  }
+
+  async function deleteExercise(id) {
+    await requireUser();
+    if (!id) throw new Error('That exercise is missing');
+    const { error } = await supabase.from('exercises').delete().eq('id', id);
+    throwIf(error);
+  }
+
+  async function writeSort(table, pairs, withNumber) {
+    for (const pair of pairs) {
+      const patch = { sort_order: pair.sort };
+      if (withNumber) patch.number_label = pair.number;
+      const { error } = await supabase.from(table).update(patch).eq('id', pair.id);
+      throwIf(error);
+    }
+  }
+
+  async function reorderExercises(body) {
+    await requireUser();
+    const ids = Array.isArray(body.ids) ? body.ids.filter(Boolean) : [];
+    if (ids.length < 2) return;
+    await writeSort('exercises', ids.map((id, index) => ({ id, sort: 1000 + index })), false);
+    await writeSort('exercises', ids.map((id, index) => ({ id, sort: index, number: String(index + 1) })), true);
+  }
+
+  const SECTION_TITLE = { abs: 'Abs', cardio: 'Cardio', extra: 'Extras' };
+
+  async function loadBlocks() {
+    const { data, error } = await supabase.from('extra_blocks').select('id, title, sort_order, kind').order('sort_order', { ascending: true });
+    throwIf(error);
+    return data || [];
+  }
+
+  async function ensureBlock(user, section) {
+    const rows = await loadBlocks();
+    const matches = rows.filter(block => extraSection(block.title) === section && block.kind !== 'info');
+    if (section === 'extra') {
+      const generic = matches.find(block => /^(extras|other)$/i.test(String(block.title || '').trim()));
+      if (generic) return generic;
+    } else if (matches[0]) return matches[0];
+    const sort = rows.reduce((max, block) => Math.max(max, Number(block.sort_order) || 0), -1) + 1;
+    const { data, error } = await supabase.from('extra_blocks').insert({
+      user_id: user.id,
+      title: SECTION_TITLE[section] || 'Extras',
+      kind: 'checks',
+      sort_order: sort,
+      section_banner: ''
+    }).select('id, title, sort_order, kind').single();
+    throwIf(error);
+    return data;
+  }
+
+  async function setItemDays(user, itemId, days) {
+    const wanted = new Set(normalizeDays(days).map(weekdayNumber));
+    const { data, error } = await supabase.from('extra_checks').select('id, weekday, done').eq('item_id', itemId);
+    throwIf(error);
+    for (const row of data || []) {
+      if (wanted.has(row.weekday)) continue;
+      const { error: deleteError } = await supabase.from('extra_checks').delete().eq('id', row.id);
+      throwIf(deleteError);
+    }
+    for (const weekday of wanted) {
+      if ((data || []).some(row => row.weekday === weekday)) continue;
+      const { error: insertError } = await supabase.from('extra_checks').insert({
+        user_id: user.id,
+        item_id: itemId,
+        weekday,
+        done: false
+      });
+      throwIf(insertError);
+    }
+  }
+
+  async function saveExtra(body) {
+    const user = await requireUser();
+    const section = body.section === 'abs' || body.section === 'cardio' ? body.section : 'extra';
+    const name = requiredText(body.name, 'Name', 200);
+    const meta = clip(body.meta, 200);
+    const note = clip(body.note, 400);
+    const blocks = await loadBlocks();
+    let itemId = body.id || '';
+    let block;
+    if (itemId) {
+      const { data: current, error } = await supabase.from('extra_items').select('id, block_id, sort_order').eq('id', itemId).maybeSingle();
+      throwIf(error);
+      if (!current) throw new Error('That extra is gone. Refresh and try again.');
+      const currentBlock = blocks.find(row => row.id === current.block_id);
+      const currentSection = currentBlock ? extraSection(currentBlock.title) : 'extra';
+      block = currentBlock && currentSection === section ? currentBlock : await ensureBlock(user, section);
+      let sort = current.sort_order;
+      if (current.block_id !== block.id) sort = await nextSort('extra_items', 'block_id', block.id);
+      const { error: updateError } = await supabase.from('extra_items').update({
+        block_id: block.id,
+        name,
+        meta,
+        note,
+        sort_order: sort
+      }).eq('id', itemId);
+      throwIf(updateError);
+    } else {
+      block = await ensureBlock(user, section);
+      const sort = await nextSort('extra_items', 'block_id', block.id);
+      const { data: created, error } = await supabase.from('extra_items').insert({
+        user_id: user.id,
+        block_id: block.id,
+        name,
+        meta,
+        note,
+        sort_order: sort
+      }).select('id').single();
+      throwIf(error);
+      itemId = created.id;
+    }
+    if (Array.isArray(body.days) && block.kind !== 'info') await setItemDays(user, itemId, body.days);
+  }
+
+  async function deleteExtra(id) {
+    await requireUser();
+    if (!id) throw new Error('That extra is missing');
+    const { error: checksError } = await supabase.from('extra_checks').delete().eq('item_id', id);
+    throwIf(checksError);
+    const { error } = await supabase.from('extra_items').delete().eq('id', id);
+    throwIf(error);
+  }
+
+  async function reorderExtras(body) {
+    await requireUser();
+    const ids = Array.isArray(body.ids) ? body.ids.filter(Boolean) : [];
+    if (ids.length < 2) return;
+    await writeSort('extra_items', ids.map((id, index) => ({ id, sort: 1000 + index })), false);
+    await writeSort('extra_items', ids.map((id, index) => ({ id, sort: index })), false);
+  }
+
+  async function mutate(body) {
+    const op = body && body.op;
+    if (op === 'saveGoals') { await saveGoals(body); return dashboard(); }
+    if (op === 'saveMeal') { await saveMeal(body); return dashboard(); }
+    if (op === 'deleteMeal') { await deleteMeal(body.id); return dashboard(); }
+    if (op === 'saveFood') { await saveFood(body); return dashboard(); }
+    if (op === 'deleteFood') { await deleteFood(body.id); return dashboard(); }
+    if (op === 'saveDay') { await saveDay(body); return split(); }
+    if (op === 'saveExercise') { await saveExercise(body); return split(); }
+    if (op === 'deleteExercise') { await deleteExercise(body.id); return split(); }
+    if (op === 'reorderExercises') { await reorderExercises(body); return split(); }
+    if (op === 'saveExtra') { await saveExtra(body); return split(); }
+    if (op === 'deleteExtra') { await deleteExtra(body.id); return split(); }
+    if (op === 'reorderExtras') { await reorderExtras(body); return split(); }
+    throw new Error('unknown action');
+  }
+
   async function handle(extra) {
     const action = parseAction(extra);
     if (!action.action) return dashboard();
@@ -257,5 +609,9 @@ export function createRepository(supabase, { today = localToday } = {}) {
     throw new Error('unknown action');
   }
 
-  return { handle, dashboard, add, split, splitDone, listReminders, saveReminder, logMeal };
+  return {
+    handle, mutate, dashboard, add, split, splitDone, listReminders, saveReminder, logMeal,
+    saveGoals, saveMeal, deleteMeal, saveFood, deleteFood, saveDay, saveExercise, deleteExercise,
+    reorderExercises, saveExtra, deleteExtra, reorderExtras
+  };
 }
