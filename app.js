@@ -1,9 +1,9 @@
 (function(){
 const $=id=>document.getElementById(id),LS=localStorage;
-let D=null,sel=null,mode='dash',splitData=null,splitErr='',splitMsg='',splitLoading=false,splitReq=0,pendingN=0,splitSavedAt=0,dashNote='',holdUpdating=false,refreshTicket=0;
-let dashFlight=null,splitFlight=null;
-const ticks=new Map();
-const SPLIT_KEY='jim_split',SPLIT_FRESH_MS=15000;
+let D=null,sel=null,mode='dash',splitData=null,splitErr='',splitMsg='',splitLoading=false,splitReq=0,mutRev=0,splitSavedAt=0,dashNote='',holdUpdating=false,refreshTicket=0;
+let dashFlight=null,splitFlight=null,dashAbort=null,splitAbort=null,saveAbort=null;
+const desired=new Map(),confirmed=new Map(),acked=new Map(),queues=new Map();
+const SPLIT_KEY='jim_split',SPLIT_FRESH_MS=15000,API_MS=15000,CACHE_V=1;
 const DEMO=/[?&]demo=1\b/.test(location.search);
 const WEEK=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const FULL={Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Friday',Sat:'Saturday',Sun:'Sunday'};
@@ -17,6 +17,8 @@ const parse=k=>{const[a,b,c]=k.split('-').map(Number);return new Date(a,b-1,c)};
 const shift=(k,n)=>{const d=parse(k);d.setDate(d.getDate()+n);return iso(d)};
 const r0=n=>Math.round(n||0),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt=t=>new Date(t).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+function weekKey(d){const date=new Date(d.getFullYear(),d.getMonth(),d.getDate());date.setDate(date.getDate()-((date.getDay()+6)%7));return iso(date)}
+let todaySeen=todayKey(),seenWeek=weekKey(new Date());
 function ring(svg,size,stroke,frac,color,inner){const r=(size-stroke)/2,C=2*Math.PI*r,f=Math.max(0,Math.min(frac,1));
 svg.setAttribute('viewBox',`0 0 ${size} ${size}`);svg.innerHTML=`<circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="#ffffff14" stroke-width="${stroke}"/>
 <circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-f)}" transform="rotate(-90 ${size/2} ${size/2})" style="transition:stroke-dashoffset .6s"/>${inner||''}`}
@@ -47,16 +49,26 @@ $('wt').innerHTML=`<div style="display:flex;justify-content:space-between;align-
 ${w.map((x,i)=>`<circle cx="${X(i)}" cy="${Y(x.weight)}" r="3" fill="#8ecbff"/>`).join('')}<text x="10" y="${H-4}">${w[0].date.slice(5)}</text><text x="${W-10}" y="${H-4}" text-anchor="end">${w[w.length-1].date.slice(5)}</text></svg>`}paintChrome()}
 function status(s){if(holdUpdating&&!String(s).startsWith('Updating'))return;$('status').textContent=s}
 function showSpin(on){const el=$('refreshing');if(el)el.hidden=!on;const btn=$('ref');if(btn)btn.setAttribute('aria-busy',on?'true':'false')}
-function hapticLight(){try{const cap=window.Capacitor;if(!cap||typeof cap.isNativePlatform!=='function'||!cap.isNativePlatform())return;const h=cap.Plugins&&cap.Plugins.Haptics;if(!h||typeof h.impact!=='function')return;h.impact({style:'LIGHT'})}catch(e){}}
-function paintStatus(){if(holdUpdating)return;if(DEMO){status(dashNote||'Sample data · demo mode');return}if(mode==='split'){status(splitSavedAt?'Updated '+fmt(splitSavedAt):'');return}if(dashNote)status(dashNote)}
-// Last good split for this /exec link, same store as nutrition. Synchronous so the tab can paint before Apps Script answers. The token is not copied in.
-function saveSplitCache(){if(DEMO||!splitData)return;const url=cfg().url;if(!url)return;try{LS.setItem(SPLIT_KEY,JSON.stringify({url:url,at:splitSavedAt||Date.now(),data:splitData}))}catch(e){}}
-function readSplitCache(){if(DEMO)return null;const url=cfg().url;if(!url)return null;try{const o=JSON.parse(LS.getItem(SPLIT_KEY)||'null');if(!o||o.url!==url||!o.data||!o.data.plans)return null;return o}catch(e){return null}}
-function hydrateSplit(){if(splitData||DEMO)return;const o=readSplitCache();if(!o)return;try{splitData=coerceSplit(o.data);splitSavedAt=Number(o.at)||0}catch(e){splitData=null;splitSavedAt=0}}
+function callNative(fn){try{fn()}catch(e){}}
+function hapticLight(){try{const cap=window.Capacitor;if(!cap||typeof cap.isNativePlatform!=='function'||!cap.isNativePlatform())return;const h=cap.Plugins&&cap.Plugins.Haptics;if(!h||typeof h.impact!=='function')return;const p=h.impact({style:'LIGHT'});if(p&&typeof p.catch==='function')p.catch(()=>{})}catch(e){}}
+function updatedLabel(at){if(!at)return '';return Date.now()-at<60000?'Updated just now':'Updated '+fmt(at)}
+function pendingCount(){let n=0;desired.forEach((want,id)=>{if(confirmed.get(id)!==want)n++});return n}
+function paintStatus(){if(holdUpdating)return;if(DEMO){status(dashNote||'Sample data · demo mode');return}const n=pendingCount();if(n>0){status('Syncing… '+n+' pending');return}if(mode==='split'){status(splitSavedAt?updatedLabel(splitSavedAt):'');return}if(dashNote)status(dashNote)}
+function errorStatus(){if(mode==='split'&&splitSavedAt&&splitErr&&splitErr!=='deploy'&&splitErr.indexOf('Token')!==0)return 'Offline, showing saved workout (last synced '+fmt(splitSavedAt)+')';if(mode==='split'&&splitErr)return friendly(splitErr);return dashNote||'Couldn’t refresh'}
+function rowId(mark){return (mark.sheet||'')+'|'+mark.row+'|'+(mark.col||'')}
+function stripDoneFlags(data){Object.keys(data.plans||{}).forEach(k=>((data.plans[k].rows)||[]).forEach(r=>{r.done=false}));((data.extras&&data.extras.blocks)||[]).forEach(b=>((b.items)||[]).forEach(item=>((item.checks)||[]).forEach(c=>{c.done=false})))}
+function eachMark(data,fn){Object.keys(data.plans||{}).forEach(k=>((data.plans[k].rows)||[]).forEach(fn));((data.extras&&data.extras.blocks)||[]).forEach(b=>((b.items)||[]).forEach(item=>((item.checks)||[]).forEach(c=>{c.sheet=c.sheet||item.sheet||b.sheet;c.row=c.row||item.row;fn(c)})))}
+// Confirmed split only. Pending checks stay in memory and are written back to the last confirmed value. The token is not stored.
+function saveSplitCache(){if(DEMO||!splitData)return;const url=cfg().url;if(!url)return;try{const data=JSON.parse(JSON.stringify(splitData));eachMark(data,mark=>{const id=rowId(mark);if(desired.has(id)&&confirmed.has(id)&&desired.get(id)!==confirmed.get(id))mark.done=!!confirmed.get(id)});LS.setItem(SPLIT_KEY,JSON.stringify({v:CACHE_V,url:url,at:splitSavedAt||Date.now(),week:weekKey(new Date()),data:data}))}catch(e){}}
+function readSplitCache(){if(DEMO)return null;const url=cfg().url;if(!url)return null;let o;try{o=JSON.parse(LS.getItem(SPLIT_KEY)||'null')}catch(e){try{LS.removeItem(SPLIT_KEY)}catch(err){}return null}if(!o||typeof o!=='object'){try{LS.removeItem(SPLIT_KEY)}catch(e){}return null}if(o.v!==CACHE_V){try{LS.removeItem(SPLIT_KEY)}catch(e){}return null}if(o.url!==url||!o.data||!o.data.plans)return null;return o}
+function hydrateSplit(){if(splitData||DEMO)return;const o=readSplitCache();if(!o)return;try{if(o.week!==weekKey(new Date()))stripDoneFlags(o.data);splitData=coerceSplit(o.data);splitSavedAt=Number(o.at)||0;seenWeek=weekKey(new Date());if(o.week!==seenWeek)saveSplitCache()}catch(e){splitData=null;splitSavedAt=0}}
+function validDash(d){return !!d&&typeof d==='object'&&d.goals&&typeof d.goals.calories==='number'&&Array.isArray(d.food)&&Array.isArray(d.daily)&&typeof d.today==='string'}
+function readDash(){const raw=LS.getItem('jim_data');if(!raw)return null;try{const d=JSON.parse(raw);if(!validDash(d)){LS.removeItem('jim_data');return null}return d}catch(e){try{LS.removeItem('jim_data')}catch(err){}return null}}
 function skeletonHtml(){const row='<div class="sk-row"><span class="sk sk-box"></span><span class="sk-copy"><span class="sk sk-line"></span><span class="sk sk-line short"></span></span></div>';return '<div class="card skel" role="status" aria-busy="true" aria-label="Loading the split">'+row+row+row+row+'</div>'}
-function beginRefresh(){const ticket=++refreshTicket;holdUpdating=true;showSpin(true);status('Updating…');const jobs=[load()];
-if(mode==='split'){if(pendingN<=0){splitReq++;splitFlight=null}jobs.push(loadSplit())}
-Promise.allSettled(jobs).then(()=>{if(ticket!==refreshTicket)return;holdUpdating=false;showSpin(false);hapticLight();paintStatus()})}
+function bumpMut(){mutRev++;splitReq++;if(splitAbort){try{splitAbort.abort()}catch(e){}splitAbort=null}splitFlight=null}
+function resetFlights(){mutRev++;splitReq++;if(splitAbort){try{splitAbort.abort()}catch(e){}}if(dashAbort){try{dashAbort.abort()}catch(e){}}if(saveAbort){try{saveAbort.abort()}catch(e){}}splitAbort=null;dashAbort=null;saveAbort=new AbortController();splitFlight=null;dashFlight=null;desired.clear();confirmed.clear();acked.clear();queues.clear();splitData=null;splitSavedAt=0;splitErr='';splitMsg='';splitLoading=false;try{LS.removeItem(SPLIT_KEY)}catch(e){}try{LS.removeItem('jim_data')}catch(e){}}
+function waitSaves(){return Promise.all([...queues.values()].map(p=>Promise.resolve(p).catch(()=>{})))}
+async function beginRefresh(){const ticket=++refreshTicket;holdUpdating=true;showSpin(true);status('Updating…');let outcome='error';try{await waitSaves();if(ticket!==refreshTicket)return;const jobs=[load()];if(mode==='split')jobs.push(loadSplit());const results=await Promise.all(jobs);if(ticket!==refreshTicket)return;outcome=results.every(r=>r==='ok')?'ok':'error'}catch(e){if(ticket!==refreshTicket)return;outcome='error'}finally{if(ticket!==refreshTicket)return;holdUpdating=false;showSpin(false);if(outcome==='ok'){hapticLight();paintStatus()}else status(errorStatus())}}
 function todayKey(){return WEEK[(new Date().getDay()+6)%7]}
 function normDay(s){const t=String(s||'').trim();if(!t)return '';const k=t.toLowerCase();
 const map={sun:'Sun',sunday:'Sun',mon:'Mon',monday:'Mon',tue:'Tue',tues:'Tue',tuesday:'Tue',wed:'Wed',wednesday:'Wed',thu:'Thu',thur:'Thu',thurs:'Thu',thursday:'Thu',fri:'Fri',friday:'Fri',sat:'Sat',saturday:'Sat'};
@@ -118,41 +130,53 @@ body+=extrasHtml(splitData.extras&&splitData.extras.blocks);
 if(splitMsg)body=`<div class="card"><div class="empty bad"><b>${esc(splitMsg)}</b></div></div>`+body;
 if(splitErr)body=`<div class="card"><div class="empty"><b>Couldn’t refresh</b>${esc(friendly(splitErr))}</div><button type="button" class="btn wide" data-act="retry">Try again</button></div>`+body;
 $('splitFocus').textContent=focus;$('splitMeta').textContent=meta;$('splitBody').innerHTML=body}
-function toggleMark(mark){if(!mark)return;const prev=!!mark.done,next=!prev;mark.done=next;if(next&&window.jimNative)window.jimNative.onExerciseChecked();splitMsg='';renderSplit();
+function toggleMark(mark){if(!mark)return;const next=!mark.done;mark.done=next;if(next&&window.jimNative)callNative(()=>window.jimNative.onExerciseChecked());splitMsg='';renderSplit();
 if(DEMO)return;
-if(!view||!sameConn(view,cfg())){mark.done=prev;splitMsg='Connection changed. Reloading…';renderSplit();location.reload();return}
-saveSplitCache();
-const key=(mark.sheet||'')+'|'+mark.row+'|'+mark.col,token=(ticks.get(key)||0)+1;ticks.set(key,token);pendingN++;
-const mine={url:view.url,key:view.key};
-const q='&action=splitDone&sheet='+encodeURIComponent(mark.sheet||'')+'&row='+encodeURIComponent(String(mark.row))+'&col='+encodeURIComponent(mark.col||'')+'&done='+(next?'1':'0')+'&expect='+encodeURIComponent(mark.name||'');
-api(q,mine).then(()=>{if(ticks.get(key)!==token)return;ticks.delete(key)}).catch(e=>{if(ticks.get(key)!==token)return;ticks.delete(key);mark.done=prev;splitMsg=e.message==='unauthorized'?'Token rejected. Tap Change connection.':'Couldn’t save. That check was put back.';renderSplit();saveSplitCache()}).finally(()=>{pendingN=Math.max(0,pendingN-1)})}
+if(!view||!sameConn(view,cfg())){mark.done=!next;splitMsg='Connection changed. Reloading…';renderSplit();location.reload();return}
+const id=rowId(mark);if(!acked.has(id))acked.set(id,!next);if(!confirmed.has(id))confirmed.set(id,!next);desired.set(id,next);
+bumpMut();paintStatus();flushSave(mark,id,{url:view.url,key:view.key})}
+function flushSave(mark,id,mine){if(queues.has(id))return;if(!saveAbort)saveAbort=new AbortController();
+const job=(async()=>{try{while(acked.get(id)!==desired.get(id)){if(!sameConn(mine,cfg()))return;const want=desired.get(id);
+const q='&action=splitDone&sheet='+encodeURIComponent(mark.sheet||'')+'&row='+encodeURIComponent(String(mark.row))+'&col='+encodeURIComponent(mark.col||'')+'&done='+(want?'1':'0')+'&expect='+encodeURIComponent(mark.name||'');
+try{await api(q,mine,saveAbort.signal);if(!sameConn(mine,cfg()))return;acked.set(id,want);if(desired.get(id)!==want)continue;confirmed.set(id,want);splitMsg='';saveSplitCache();if(mode==='split')renderSplit()}
+catch(e){if(!sameConn(mine,cfg())||e.name==='AbortError')return;if(desired.get(id)!==want)continue;mark.done=!!acked.get(id);desired.set(id,mark.done);splitMsg=e.message==='unauthorized'?'Token rejected. Tap Change connection.':'Couldn’t save. That check was put back.';if(mode==='split')renderSplit();break}}}
+finally{queues.delete(id);if(!holdUpdating)paintStatus();if(sameConn(mine,cfg())&&pendingCount()===0)loadSplit()}})();
+queues.set(id,job)}
 function loadSplit(){
-if(DEMO){splitLoading=false;splitData=window.JIM_DEMO&&window.JIM_DEMO.split?coerceSplit(window.JIM_DEMO.split):null;splitErr=splitData?'':'Sample split is missing.';if(splitData)splitSavedAt=Date.now();if(mode==='split')renderSplit();return Promise.resolve()}
-if(!cfg().url){splitErr='Connect a sheet first.';splitLoading=false;if(mode==='split')renderSplit();return Promise.resolve()}
-if(pendingN>0)return Promise.resolve();
+if(DEMO){splitLoading=false;splitData=window.JIM_DEMO&&window.JIM_DEMO.split?coerceSplit(window.JIM_DEMO.split):null;splitErr=splitData?'':'Sample split is missing.';if(splitData)splitSavedAt=Date.now();if(mode==='split')renderSplit();return Promise.resolve('ok')}
+if(!cfg().url){splitErr='Connect a sheet first.';splitLoading=false;if(mode==='split')renderSplit();return Promise.resolve('error')}
+if(pendingCount()>0)return Promise.resolve('stale');
 if(splitFlight)return splitFlight;
-const job=fetchSplit().finally(()=>{if(splitFlight===job)splitFlight=null});
+const ctrl=new AbortController();splitAbort=ctrl;
+const job=fetchSplit(ctrl.signal).finally(()=>{if(splitFlight===job){splitFlight=null;if(splitAbort===ctrl)splitAbort=null}});
 splitFlight=job;return job}
-async function fetchSplit(){const n=++splitReq;const mine=cfg();const had=!!splitData;
+async function fetchSplit(signal){const n=++splitReq,rev=mutRev,mine=cfg(),had=!!splitData;
 if(!had){splitLoading=true;splitErr='';if(mode==='split')renderSplit()}
-try{const data=await api('&action=split',mine);if(n!==splitReq||!sameConn(mine,cfg()))return;
-if(!data||!data.plans){splitErr='deploy';splitLoading=false;if(mode==='split')renderSplit();return}
-if(pendingN>0){splitLoading=false;return}splitData=coerceSplit(data);splitLoading=false;splitErr='';splitSavedAt=Date.now();saveSplitCache();
-if(mode==='split'){renderSplit();if(!holdUpdating)paintStatus()}}
-catch(e){if(n!==splitReq||!sameConn(mine,cfg()))return;splitLoading=false;splitErr=e.message==='unauthorized'?'Token rejected. Tap Change connection and check your token.':e.message;if(mode==='split')renderSplit()}}
+try{const data=await api('&action=split',mine,signal);if(n!==splitReq||rev!==mutRev||!sameConn(mine,cfg()))return 'stale';
+if(!data||!data.plans){splitErr='deploy';splitLoading=false;if(mode==='split')renderSplit();return 'error'}
+if(pendingCount()>0){splitLoading=false;return 'stale'}
+splitData=coerceSplit(data);splitLoading=false;splitErr='';splitSavedAt=Date.now();saveSplitCache();
+if(mode==='split'){renderSplit();if(!holdUpdating)paintStatus()}return 'ok'}
+catch(e){if(n!==splitReq||rev!==mutRev||!sameConn(mine,cfg())||e.name==='AbortError')return 'stale';splitLoading=false;splitErr=e.message==='unauthorized'?'Token rejected. Tap Change connection and check your token.':e.message==='timeout'?'timeout':e.message;if(mode==='split')renderSplit();return 'error'}}
 function setMode(next){mode=next;if(!D)return;if(mode==='split'){hydrateSplit();if(DEMO)loadSplit()}
 render();if(mode!=='split'){paintStatus();return}
 if(!splitData&&!splitErr)splitLoading=true;renderSplit();paintStatus();
 if(DEMO)return;
-if(splitFlight||holdUpdating||!splitData||!splitSavedAt||Date.now()-splitSavedAt>=SPLIT_FRESH_MS)loadSplit()}
+if(splitFlight||holdUpdating||pendingCount()>0||!splitData||!splitSavedAt||Date.now()-splitSavedAt>=SPLIT_FRESH_MS)loadSplit()}
 async function api(extra,c,signal){if(DEMO)throw new Error('Demo mode does not contact a sheet');c=c||cfg();const u=c.url+'?api=1&key='+encodeURIComponent(c.key)+(extra||'');
-const r=await fetch(u,{redirect:'follow',signal});const j=await r.json();if(!j.ok)throw new Error(j.error||'error');return j.data}
-function load(){if(DEMO||!cfg().url)return Promise.resolve();if(dashFlight)return dashFlight;const job=fetchDash().finally(()=>{if(dashFlight===job)dashFlight=null});dashFlight=job;return job}
-async function fetchDash(){const mine=cfg();if(!holdUpdating&&mode!=='split')status('Updating…');try{const d=await api('',mine);if(!sameConn(mine,cfg()))return;
-const prevFood=D&&D.food;D=d;if(window.jimNative)window.jimNative.onFoodData(prevFood,d.food,d.today);view=mine;LS.setItem('jim_data',JSON.stringify(d));
-dashNote='Updated '+fmt(Date.now());if(!holdUpdating&&mode!=='split')status(dashNote);render()}
-catch(e){if(!sameConn(mine,cfg()))return;dashNote=e.message==='unauthorized'?'Token rejected – tap Change connection':'Offline – showing saved data';if(!holdUpdating&&mode!=='split')status(dashNote)}}
-function hide(){const s=$('splash');s.style.opacity=0;setTimeout(()=>s.remove(),380)}
+const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),API_MS),onExt=()=>ctl.abort();
+if(signal){if(signal.aborted)ctl.abort();else signal.addEventListener('abort',onExt)}
+try{const r=await fetch(u,{redirect:'follow',signal:ctl.signal});const j=await r.json();if(!j.ok)throw new Error(j.error||'error');return j.data}
+catch(e){if(e.name==='AbortError'){if(signal&&signal.aborted)throw e;throw new Error('timeout')}throw e}
+finally{clearTimeout(timer);if(signal)signal.removeEventListener('abort',onExt)}}
+function load(){if(DEMO||!cfg().url)return Promise.resolve('ok');if(dashFlight)return dashFlight;const ctrl=new AbortController();dashAbort=ctrl;
+const job=fetchDash(ctrl.signal).finally(()=>{if(dashFlight===job){dashFlight=null;if(dashAbort===ctrl)dashAbort=null}});dashFlight=job;return job}
+async function fetchDash(signal){const mine=cfg();if(!holdUpdating&&mode!=='split')status('Updating…');let d;try{d=await api('',mine,signal);if(!sameConn(mine,cfg()))return 'stale'}
+catch(e){if(!sameConn(mine,cfg())||e.name==='AbortError')return 'stale';dashNote=e.message==='unauthorized'?'Token rejected – tap Change connection':'Offline – showing saved data';if(!holdUpdating&&mode!=='split')status(dashNote);return 'error'}
+const prevFood=D&&D.food;D=d;if(window.jimNative)callNative(()=>window.jimNative.onFoodData(prevFood,d.food,d.today));view=mine;
+try{LS.setItem('jim_data',JSON.stringify(d))}catch(e){}
+dashNote=updatedLabel(Date.now());if(!holdUpdating&&mode!=='split')status(dashNote);render();return 'ok'}
+function hide(){const s=$('splash');if(!s)return;s.style.opacity=0;setTimeout(()=>s.remove(),380)}
 function show(){$('setup').style.display='none';$('demoFail').style.display='none';$('app').style.display='block'}
 const mask=u=>{const m=/\/s\/([^/]+)\/exec/.exec(u||'');return m?'…/s/'+m[1].slice(0,4)+'…'+m[1].slice(-4)+'/exec':''};
 function setup(changing){const cur=cfg().url;$('sUrl').value='';$('sKey').value='';$('sErr').textContent='';
@@ -164,10 +188,10 @@ if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(c.url)){$('sErr').textConte
 if(!c.key){$('sErr').textContent='Paste the token from your own setupToken step.';return}
 if(connCtl)connCtl.abort();connCtl=new AbortController();const ctl=connCtl,tryId=++connTry;
 $('sErr').textContent='Connecting…';$('sGo').disabled=true;
-try{const d=await api('',c,ctl.signal);if(tryId!==connTry)return;const changed=c.url!==cfg().url;
-if(changed){splitReq++;splitFlight=null;LS.removeItem(SPLIT_KEY);splitData=null;splitSavedAt=0;splitErr='';splitMsg=''}
-LS.setItem('jim_url',c.url);LS.setItem('jim_key',c.key);if(changed)LS.removeItem('jim_data');
-D=d;sel=null;view={url:c.url,key:c.key};LS.setItem('jim_data',JSON.stringify(D));dashNote='Connected';show();render();status('Connected');$('sErr').textContent='';loadSplit()}
+try{const d=await api('',c,ctl.signal);if(tryId!==connTry)return;const changed=!sameConn(cfg(),c);
+if(changed)resetFlights();
+LS.setItem('jim_url',c.url);LS.setItem('jim_key',c.key);
+D=d;sel=null;view={url:c.url,key:c.key};try{LS.setItem('jim_data',JSON.stringify(D))}catch(err){}dashNote='Connected';show();render();status('Connected');$('sErr').textContent='';if(mode==='split'){splitLoading=!splitData;renderSplit()}loadSplit()}
 catch(e){if(tryId!==connTry||e.name==='AbortError')return;$('sErr').textContent=(e.message==='unauthorized'?'Token rejected. ':'Could not connect ('+e.message+'). ')+'Check that the link and token are both from your own sheet, and that the deployment’s access is set to Anyone.'}
 finally{if(tryId===connTry)$('sGo').disabled=false}};
 $('sCancel').onclick=()=>{connTry++;if(connCtl){connCtl.abort();connCtl=null}$('sGo').disabled=false;show();if(mode==='split')hydrateSplit();render();if(mode==='split'){renderSplit();paintStatus()}};
@@ -186,15 +210,16 @@ if(DEMO){$('msg').textContent='Demo mode – nothing is saved';inp.value='';retu
 if(!sameConn(view,cfg())){$('msg').textContent='Connection changed. Reloading…';location.reload();return}
 const mine={url:view.url,key:view.key};
 $('msg').textContent='Saving…';try{const d=await api('&action=add&date='+sel+'&field='+f+'&value='+v,mine);if(!sameConn(mine,cfg())){location.reload();return}D=d;LS.setItem('jim_data',JSON.stringify(D));inp.value='';$('msg').textContent=f==='weight'?'Weight logged ✓':'Water added ✓';render()}catch(e){$('msg').textContent='Could not save: '+e.message}});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){load();if(mode==='split'&&!DEMO)loadSplit()}});setInterval(()=>{if(!document.hidden){load();if(mode==='split'&&!DEMO)loadSplit()}},60000);
+function rollClock(){const day=todayKey(),wk=weekKey(new Date());let moved=false;if(day!==todaySeen){if(splitDay===todaySeen)splitDay=day;todaySeen=day;moved=true}if(wk!==seenWeek){seenWeek=wk;if(splitData){stripDoneFlags(splitData);desired.clear();confirmed.clear();acked.clear();moved=true;saveSplitCache()}}if(moved&&mode==='split')renderSplit()}
+document.addEventListener('visibilitychange',()=>{if(document.hidden||DEMO)return;rollClock();load();if(mode==='split')loadSplit()});setInterval(()=>{if(!document.hidden&&!DEMO){load();if(mode==='split')loadSplit()}},60000);
 addEventListener('storage',e=>{if(DEMO)return;if(e.key==='jim_url'||e.key==='jim_key')location.reload()});
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
 // boot: sample mode for previews (?demo=1), cached data instantly, then refresh
 if(DEMO){const go=()=>{if(!window.JIM_DEMO){$('setup').style.display='none';$('app').style.display='none';$('demoFail').style.display='block';setTimeout(hide,200);return}D=window.JIM_DEMO;show();render();dashNote='Sample data · demo mode';status(dashNote);$('reset').textContent='Exit demo';setTimeout(hide,200)};
 $('demoRetry').onclick=()=>location.reload();$('demoExit').onclick=()=>{location.href=location.pathname};
 if(window.JIM_DEMO)go();else{const sc=document.createElement('script');sc.src='demo.js';sc.onload=sc.onerror=go;document.head.appendChild(sc)}return}
-const cached=LS.getItem('jim_data');
+const cached=readDash();
 if(!cfg().url){setup(false);setTimeout(hide,500);return}
 show();hydrateSplit();const food=load();loadSplit();
-if(cached){view=cfg();D=JSON.parse(cached);const t=iso(new Date());if(D.today!==t){D.today=t}render();setTimeout(hide,250)}else food.then(()=>setTimeout(hide,150))
+if(cached){view=cfg();D=cached;const t=iso(new Date());if(D.today!==t)D.today=t;render();setTimeout(hide,250)}else food.finally(()=>setTimeout(hide,150))
 })();
