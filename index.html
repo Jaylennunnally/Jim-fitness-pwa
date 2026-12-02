@@ -55,6 +55,43 @@ svg text{fill:var(--mute);font-size:10px}
 @keyframes shimmer{to{transform:translateX(100%)}}
 .sk-box{width:52px;height:52px;border-radius:16px;flex:none}.sk-copy{flex:1;min-width:0}.sk-line{height:16px;width:72%}.sk-line.short{height:12px;width:42%;margin-top:8px}
 @media (prefers-reduced-motion:reduce){.spinner,.sk:before{animation:none}}
+button.mealbtn{width:100%;text-align:left;background:transparent;border:0;color:inherit;font:inherit;min-height:44px;padding:7px 0}
+.addrow{margin-top:12px}
+.exline{display:flex;gap:8px;align-items:center}
+.exline .ex{flex:1;width:auto;min-width:0}
+.iconbtn{flex:none;min-width:72px;height:48px;padding:0 12px;border:0;border-radius:14px;background:var(--card2);color:var(--baby);font-weight:800;font-size:14px}
+.xrow{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:transparent;color:inherit;border:0;border-top:1px solid #ffffff12;padding:8px 0;min-height:56px;font:inherit}
+.xbox{flex:none;width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;border:2px solid #ffffff2e;font-size:22px;font-weight:800;color:#0a1128}
+.xrow.on .xbox{background:var(--ok);border-color:var(--ok)}
+.xnm{display:block;font-size:17px;font-weight:800}
+.xmeta,.xwhen,.xcount{display:block;font-size:13px;color:var(--mute);margin-top:2px}
+.xwhen{margin:8px 0 0}
+.xrow.on .xnm{text-decoration:line-through;opacity:.65}
+.xinfo{padding:10px 0;border-top:1px solid #ffffff12}
+.xinfo b{display:block;font-size:16px}
+.xinfo small{display:block;color:var(--mute);font-size:13px;margin-top:2px}
+#editor{position:fixed;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center}
+#editor[hidden]{display:none}
+#editorScrim{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:0;background:#000a}
+#editorSheet{position:relative;z-index:1;width:min(520px,100%);max-height:min(88vh,760px);overflow:hidden;display:flex;flex-direction:column;background:var(--card);border-radius:22px 22px 0 0;padding:8px 18px calc(env(safe-area-inset-bottom) + 18px)}
+#editorFields{overflow:auto;min-height:0;flex:1}
+#editorSheet h2,#editorErr,.editor-actions,#editorDelete{flex-shrink:0}
+#editorSheet input[type="number"]{-moz-appearance:textfield;appearance:textfield}
+#editorSheet input[type="number"]::-webkit-outer-spin-button,#editorSheet input[type="number"]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+#editorSheet h2{margin:8px 0 4px;font-size:22px;letter-spacing:-.3px}
+#editorSheet label{display:block;margin:14px 0 6px;font-size:13px;font-weight:800;color:var(--baby)}
+#editorSheet input,#editorSheet select,#editorSheet textarea{width:100%;box-sizing:border-box;background:var(--card2);border:0;color:var(--ink);border-radius:14px;padding:14px;font-size:16px;font-family:inherit}
+#editorSheet textarea{min-height:72px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{flex:1 1 30%;min-height:48px;border:0;border-radius:14px;background:var(--card2);color:var(--mute);font-weight:800;font-size:15px}
+.chips button.on{background:var(--baby);color:#0a1128}
+.editor-actions{display:flex;gap:8px;margin-top:16px}
+.editor-actions button,#editorDelete{flex:1;height:52px;border:0;border-radius:14px;font-weight:800;font-size:16px}
+#editorCancel{background:var(--card2);color:var(--baby)}
+#editorSave{background:var(--baby);color:#0a1128}
+#editorDelete{width:100%;margin-top:8px;background:transparent;color:#ff8a8a}
+#editorSave:disabled{opacity:.6}
+.hint{color:var(--mute);font-size:13px;line-height:1.4;margin:8px 0 0}
 </style></head><body>
 <div id="splash"><img src="icon-512.png" alt="JIM"><p>STAY LOCKED IN</p></div>
 <section id="setup"><img class="logo" src="icon-192.png" alt="" width="64" height="64"><h1>Connect JIM</h1>
@@ -88,9 +125,11 @@ svg text{fill:var(--mute);font-size:10px}
 <div id="status"></div>
 <div id="dash">
 <div class="card"><h2>Calories</h2><div class="hero"><svg id="calRing" width="132" height="132"></svg><div><div class="big" id="left">–</div><div class="sub">remaining</div></div></div>
-<div class="eq"><div><b id="goal">–</b>Goal</div><div><b id="eaten">–</b>Food</div><div><b id="pct">–</b>of goal</div></div></div>
+<div class="eq"><div><b id="goal">–</b>Goal</div><div><b id="eaten">–</b>Food</div><div><b id="pct">–</b>of goal</div></div>
+<div id="goalEdit"></div></div>
 <div class="card"><h2>Macros</h2><div class="macros" id="macros"></div></div>
 <div class="card"><h2>Meals</h2><div id="meals"></div></div>
+<div id="library"></div>
 <div class="card"><h2>This week</h2><div class="week" id="week"></div><div class="stats" id="wstats"></div></div>
 <div class="card"><h2>Weight</h2><div id="wt"></div></div>
 <div class="card"><h2>Quick add</h2><div class="qa"><input id="qW" type="number" inputmode="decimal" placeholder="Weight (lb)"><button type="button" data-f="weight">Log</button></div>
@@ -104,11 +143,24 @@ svg text{fill:var(--mute);font-size:10px}
 <p class="sub" id="splitWhen"></p>
 <h2 class="focus" id="splitFocus">Today</h2>
 <p class="sub" id="splitMeta"></p>
+<div id="splitTools"></div>
 </div>
 <div id="splitBody"></div>
 </section>
 <p style="text-align:center"><button type="button" class="ghost" style="width:auto;padding:0 14px;border-radius:12px;font-size:12px" id="reset">Change connection</button></p>
 </main>
+<div id="editor" hidden>
+<button type="button" id="editorScrim" aria-label="Close editor"></button>
+<div id="editorSheet" role="dialog" aria-modal="true" aria-labelledby="editorTitle">
+<h2 id="editorTitle">Edit</h2>
+<div id="editorFields"></div>
+<p id="editorErr" class="bad"></p>
+<div class="editor-actions">
+<button type="button" id="editorCancel">Cancel</button>
+<button type="button" id="editorSave">Save</button>
+</div>
+<button type="button" id="editorDelete" hidden>Delete</button>
+</div></div>
 <script>window.JIM_DATA_READY=new Promise(function(resolve){window.JIM_DATA_RESOLVE=resolve});</script>
 <script type="module" src="src/data/install.js"></script>
 <script src="app.js"></script></body></html>
