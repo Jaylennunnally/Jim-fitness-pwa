@@ -5,7 +5,7 @@ let dashFlight=null,splitFlight=null,dashAbort=null,splitAbort=null,saveAbort=nu
 const desired=new Map(),confirmed=new Map(),acked=new Map(),queues=new Map();
 const SPLIT_KEY='jim_split',SPLIT_FRESH_MS=15000,API_MS=15000,CACHE_V=1;
 const DEMO=/[?&]demo=1\b/.test(location.search);
-const SHELL_V='jim-shell-v10';
+const SHELL_V='jim-shell-v11';
 const EDIT_PREVIEW=/[?&]editpreview=1\b/.test(location.search);
 function canEdit(){return EDIT_PREVIEW||(!DEMO&&jimBackend()==='supabase')}
 function extraSection(title){const text=String(title||'').toLowerCase();if(/\b(cardio|conditioning|treadmill|bike|run|jog)\b/.test(text))return 'cardio';if(/\b(abs|core)\b/.test(text))return 'abs';return 'extra'}
@@ -23,7 +23,12 @@ function supaCacheKey(){return 'jim_data:supabase:'+projectRef()+':'+(window.JIM
 function saveData(d){if(jimBackend()==='supabase'){if(!window.JIM_SUPABASE_USER)return;LS.setItem(supaCacheKey(),JSON.stringify(d));return}LS.setItem('jim_data',JSON.stringify(d))}
 function clearSupaCache(){supaEpoch++;window.JIM_SUPABASE_USER='';D=null;splitData=null;splitSavedAt=0;try{LS.removeItem(SPLIT_KEY)}catch(e){}try{for(let i=LS.length-1;i>=0;i--){const k=LS.key(i);if(k&&k.indexOf('jim_data:supabase:')===0)LS.removeItem(k)}}catch(e){}}
 const cfg=()=>jimBackend()==='supabase'?{url:'supabase',key:'session'}:{url:LS.getItem('jim_url'),key:LS.getItem('jim_key')};
-function paintConnect(){const supa=jimBackend()==='supabase',sheet=$('sheetConnect'),box=$('supaConnect');if(sheet)sheet.hidden=supa;if(box)box.hidden=!supa}
+function paintConnect(){const supa=jimBackend()==='supabase',sheet=$('sheetConnect'),box=$('supaConnect');if(sheet)sheet.hidden=supa;if(box)box.hidden=!supa;
+const sheetBtn=$('pickSheet'),supaBtn=$('pickSupabase');if(sheetBtn){sheetBtn.classList.toggle('on',!supa);sheetBtn.setAttribute('aria-pressed',supa?'false':'true')}if(supaBtn){supaBtn.classList.toggle('on',supa);supaBtn.setAttribute('aria-pressed',supa?'true':'false')}}
+function chooseBackend(next){if(DEMO)return;if(next!=='sheet'&&next!=='supabase')return;if(jimBackend()===next){paintConnect();return}
+try{LS.setItem('jim_data_backend',next)}catch(e){}
+try{const url=new URL(location.href);if(url.searchParams.has('backend')){url.searchParams.set('backend',next);location.replace(url.href);return}}catch(e){}
+location.reload()}
 async function supabaseApi(extra,c,signal){const epoch=supaEpoch,user=window.JIM_SUPABASE_USER||'';const ready=window.JIM_DATA_READY;if(ready&&typeof ready.then==='function'){await Promise.race([ready,new Promise((_,rej)=>setTimeout(()=>rej(new Error('Supabase took too long to load')),8000))])}
 if(!window.jimSupabaseApi)throw new Error((window.JIM_DATA_ERROR&&window.JIM_DATA_ERROR.message)||'Supabase is not ready');
 const data=await window.jimSupabaseApi(extra,c,signal);
@@ -395,6 +400,8 @@ $('editorFields').onclick=e=>{const chip=e.target.closest('[data-chip]');if(chip
 const pick=e.target.closest('[data-pick]');if(pick){if(pick.dataset.pick==='new')openExtra(null);else openExtra(pick.dataset.pick);return}
 const move=e.target.closest('[data-move]');if(move&&editor){const dir=+move.dataset.move;if(editor.localId)moveExtra(editor.localId,dir);else if(editor.moveId)moveExercise(editor.moveId,dir)}};
 $('editorFields').onchange=e=>{if(!editor)return;if(e.target.id==='fPick'){const food=((D&&D.library)||[]).find(f=>f.id===e.target.value);editor.foodId=food?food.id:'';editor.per=food||null;if(!food)return;$('fName').value=food.name;if($('fBrand'))$('fBrand').value=food.brand||'';scaleMeal()}if(e.target.id==='fServ')scaleMeal()};
+if($('pickSheet'))$('pickSheet').onclick=()=>chooseBackend('sheet');
+if($('pickSupabase'))$('pickSupabase').onclick=()=>chooseBackend('supabase');
 $('sGo').onclick=async()=>{if(DEMO)return;if(jimBackend()==='supabase'){await connectSupabase();return}const c={url:$('sUrl').value.trim(),key:$('sKey').value.trim()};
 if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(c.url)){$('sErr').textContent='That doesn’t look like an Apps Script web app link. It should start with https://script.google.com/ and end in /exec.';return}
 if(!c.key){$('sErr').textContent='Paste the token from your own setupToken step.';return}

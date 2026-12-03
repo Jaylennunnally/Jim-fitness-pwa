@@ -79,6 +79,10 @@ jobs:
           await p.waitForSelector('#sheetConnect', { state: 'visible', timeout: 5000 });
           if (await p.locator('#supaConnect').isVisible()) errs.push('Supabase connect form is visible on the default sheet screen');
           if (!(await p.locator('#sUrl').isVisible())) errs.push('Sheet link field is hidden');
+          if (await p.locator('#pickSheet').getAttribute('aria-pressed') !== 'true') errs.push('Google Sheet is not the default choice');
+          if (await p.locator('#pickSupabase').getAttribute('aria-pressed') !== 'false') errs.push('Supabase is selected before anyone chooses');
+          const choiceText = await p.locator('#setup').innerText();
+          if (!choiceText.includes('Google Sheet') || !choiceText.includes('Supabase')) errs.push('Connect screen has no backend choice');
           if (supaHits.length) errs.push('Default page loaded Supabase ' + supaHits.join(' '));
           await p.close();
 
@@ -759,6 +763,99 @@ jobs:
           await hangPage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
           await hangPage.waitForSelector('#splash', { state: 'detached', timeout: 18000 });
           await hang.close();
+
+          async function settleConnect(page, selector) {
+            await page.waitForSelector(selector, { state: 'visible', timeout: 8000 });
+            await page.waitForSelector('#splash', { state: 'detached', timeout: 8000 });
+          }
+          const choice = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const choicePage = await choice.newPage();
+          const choiceHits = [];
+          choicePage.on('pageerror', e => errs.push('choice ' + e.message));
+          choicePage.on('console', m => m.type() === 'error' && errs.push('choice ' + m.text()));
+          choicePage.on('request', req => {
+            const url = req.url();
+            if (url.includes('supabase.co') || url.includes('script.google.com')) choiceHits.push(url);
+          });
+          await choicePage.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
+          await settleConnect(choicePage, '#sheetConnect');
+          await choicePage.click('#pickSheet');
+          await choicePage.waitForTimeout(400);
+          if (await choicePage.evaluate(() => localStorage.getItem('jim_data_backend'))) errs.push('Tapping the default Google Sheet stored a backend choice');
+          if (choicePage.url().includes('backend=')) errs.push('The default screen rewrote the address');
+          await choicePage.click('#pickSupabase');
+          await settleConnect(choicePage, '#supaConnect');
+          if (await choicePage.evaluate(() => localStorage.getItem('jim_data_backend')) !== 'supabase') errs.push('Choosing Supabase did not save jim_data_backend');
+          if (await choicePage.locator('#sheetConnect').isVisible()) errs.push('Sheet form still visible after choosing Supabase');
+          if (!(await choicePage.locator('#sSupaUrl').isVisible()) || !(await choicePage.locator('#sEmail').isVisible()) || !(await choicePage.locator('#sPass').isVisible())) errs.push('Supabase sign-in fields did not open');
+          if (await choicePage.locator('#pickSupabase').getAttribute('aria-pressed') !== 'true') errs.push('Supabase choice is not marked on');
+          const supaChoice = await choicePage.locator('#setup').innerText();
+          if (supaChoice.includes('/exec')) errs.push('Supabase screen shows the sheet link after an in-app choice');
+          if (!supaChoice.includes('Publishable or anon key')) errs.push('Supabase connect copy missing after an in-app choice');
+          if (choicePage.url().includes('backend=')) errs.push('In-app Supabase choice rewrote the address');
+          if (choiceHits.length) errs.push('Choosing Supabase contacted a backend ' + choiceHits.join(' '));
+          await choicePage.click('#pickSheet');
+          await settleConnect(choicePage, '#sheetConnect');
+          if (await choicePage.evaluate(() => localStorage.getItem('jim_data_backend')) !== 'sheet') errs.push('Choosing Google Sheet did not save the sheet backend');
+          if (await choicePage.locator('#supaConnect').isVisible()) errs.push('Supabase form stayed visible after choosing the sheet');
+          await choice.close();
+
+          const queryChoice = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const queryPage = await queryChoice.newPage();
+          queryPage.on('pageerror', e => errs.push('query ' + e.message));
+          queryPage.on('console', m => m.type() === 'error' && errs.push('query ' + m.text()));
+          await queryPage.goto('http://localhost:8080/?backend=supabase', { waitUntil: 'networkidle' });
+          await settleConnect(queryPage, '#supaConnect');
+          if (await queryPage.evaluate(() => localStorage.getItem('jim_data_backend')) !== 'supabase') errs.push('?backend=supabase was not saved');
+          await queryPage.click('#pickSheet');
+          await settleConnect(queryPage, '#sheetConnect');
+          if (await queryPage.evaluate(() => localStorage.getItem('jim_data_backend')) !== 'sheet') errs.push('?backend= stayed on supabase after choosing the sheet');
+          if (!queryPage.url().includes('backend=sheet')) errs.push('Choosing the sheet left ?backend=supabase in the address');
+          if (await queryPage.locator('#supaConnect').isVisible()) errs.push('Supabase form visible after leaving ?backend=supabase');
+          await queryPage.click('#pickSupabase');
+          await settleConnect(queryPage, '#supaConnect');
+          if (!queryPage.url().includes('backend=supabase')) errs.push('?backend= did not follow the Supabase choice');
+          await queryChoice.close();
+
+          const keep = await b.newContext({ viewport: { width: 390, height: 844 } });
+          const keepPage = await keep.newPage();
+          keepPage.on('pageerror', e => errs.push('keep ' + e.message));
+          keepPage.on('console', m => m.type() === 'error' && errs.push('keep ' + m.text()));
+          await keepPage.route('**/*', async route => {
+            const url = route.request().url();
+            if (!url.includes('script.google.com')) return route.continue();
+            return route.fulfill({ status:200, contentType:'application/json', body:nutritionBody() });
+          });
+          await keepPage.addInitScript(() => {
+            const today = new Date();
+            const iso = today.getFullYear() + '-' + String(today.getMonth()+1).padStart(2,'0') + '-' + String(today.getDate()).padStart(2,'0');
+            localStorage.setItem('jim_url', 'https://script.google.com/macros/s/TESTONLY/exec');
+            localStorage.setItem('jim_key', 'test-token');
+            localStorage.setItem('jim_data', JSON.stringify({ today:iso, goals:{ calories:2000, protein:180, carbs:200, fat:70 }, food:[], daily:[] }));
+          });
+          await keepPage.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
+          await keepPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await keepPage.click('#reset');
+          await settleConnect(keepPage, '#sheetConnect');
+          await keepPage.click('#pickSupabase');
+          await settleConnect(keepPage, '#supaConnect');
+          const kept = await keepPage.evaluate(() => ({ url: localStorage.getItem('jim_url'), key: localStorage.getItem('jim_key'), backend: localStorage.getItem('jim_data_backend') }));
+          if (kept.url !== 'https://script.google.com/macros/s/TESTONLY/exec' || kept.key !== 'test-token') errs.push('Choosing Supabase cleared the saved sheet connection');
+          if (kept.backend !== 'supabase') errs.push('Change connection did not switch the saved backend');
+          await keepPage.click('#pickSheet');
+          await keepPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await keepPage.waitForSelector('#app', { state: 'visible', timeout: 8000 });
+          const restored = await keepPage.evaluate(() => ({
+            url: localStorage.getItem('jim_url'),
+            key: localStorage.getItem('jim_key'),
+            backend: localStorage.getItem('jim_data_backend'),
+            setup: document.getElementById('setup').style.display
+          }));
+          if (restored.backend !== 'sheet' || restored.url !== kept.url || restored.key !== 'test-token') errs.push('The sheet connection was not restored');
+          if (restored.setup !== 'none') errs.push('Switching back to the sheet stayed on the connect screen');
+          const goalBack = await keepPage.locator('#goal').innerText();
+          if (!/2\D?000/.test(goalBack)) errs.push('The saved sheet did not load after switching back (' + goalBack + ')');
+          await keep.close();
 
           await b.close();
           if (errs.length) { console.error(errs.join('\n')); process.exit(1); }
