@@ -27,6 +27,11 @@ test('each item opens an existing screen, and Profile says it is coming', () => 
   assert.match(html, /id="splitView"/);
   assert.match(html, /id="cardWeek"/);
   assert.match(html, /id="cardWeight"/);
+  assert.match(html, /Your daily overview/);
+  assert.match(html, /Log food/);
+  assert.match(html, /Log water/);
+  assert.match(html, /Log weight/);
+  assert.match(html, /id="homeBars"/);
   assert.match(html, /Profile is coming/);
   assert.match(html, /id="reset">Change connection/);
   assert.match(app, /data-mode/);

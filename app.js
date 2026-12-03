@@ -5,7 +5,7 @@ let dashFlight=null,splitFlight=null,dashAbort=null,splitAbort=null,saveAbort=nu
 const desired=new Map(),confirmed=new Map(),acked=new Map(),queues=new Map();
 const SPLIT_KEY='jim_split',SPLIT_FRESH_MS=15000,API_MS=15000,CACHE_V=1;
 const DEMO=/[?&]demo=1\b/.test(location.search);
-const SHELL_V='jim-shell-v12';
+const SHELL_V='jim-shell-v13';
 const EDIT_PREVIEW=/[?&]editpreview=1\b/.test(location.search);
 function canEdit(){return EDIT_PREVIEW||(!DEMO&&jimBackend()==='supabase')}
 function extraSection(title){const text=String(title||'').toLowerCase();if(/\b(cardio|conditioning|treadmill|bike|run|jog)\b/.test(text))return 'cardio';if(/\b(abs|core)\b/.test(text))return 'abs';return 'extra'}
@@ -50,9 +50,8 @@ function totals(k){return D.food.filter(x=>x.date===k).reduce((a,x)=>(a.cal+=x.c
 function render(){if(!D)return;sel=sel||D.today;const g=D.goals,t=totals(sel);
 const dd=parse(sel);if(mode!=='split'){$('dlabel').firstChild.nodeValue=sel===D.today?'Today':sel===shift(D.today,-1)?'Yesterday':dd.toLocaleDateString('en-US',{weekday:'long'});
 $('dsub').textContent=dd.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})}$('next').disabled=sel>=D.today;
-const left=g.calories-t.cal;$('left').textContent=r0(left).toLocaleString();$('left').style.color=left<0?'#ff8a8a':'';
-$('goal').textContent=g.calories.toLocaleString();$('eaten').textContent=r0(t.cal).toLocaleString();$('pct').textContent=r0(t.cal/g.calories*100)+'%';
-ring($('calRing'),132,14,t.cal/g.calories,'url(#gr)','<defs><linearGradient id="gr"><stop offset="0" stop-color="#8ecbff"/><stop offset="1" stop-color="#4fa8ff"/></linearGradient></defs>');
+paintHomeOverview(g,t);
+ring($('calRing'),132,14,g.calories?t.cal/g.calories:0,'url(#gr)','<defs><linearGradient id="gr"><stop offset="0" stop-color="#8ecbff"/><stop offset="1" stop-color="#4fa8ff"/></linearGradient></defs>');
 $('macros').innerHTML=[['Protein','p','protein','var(--p)'],['Carbs','c','carbs','var(--c)'],['Fat','f','fat','var(--f)']].map(([n,k,gk,col],i)=>`<div><svg id="m${i}" width="84" height="84"></svg><b>${r0(t[k])}<span> / ${g[gk]}g</span></b><span>${n} · ${Math.max(0,r0(g[gk]-t[k]))}g left</span></div>`).join('');
 [['p','protein','#ff5f8f'],['c','carbs','#ffd166'],['f','fat','#7ae7c7']].forEach(([k,gk,col],i)=>ring($('m'+i),84,10,t[k]/g[gk],col,`<text x="42" y="46" text-anchor="middle" style="font-size:13px;fill:#f2f6ff;font-weight:700">${r0(t[k]/g[gk]*100)}%</text>`));
 preparePreview();
@@ -115,29 +114,39 @@ function isRestDay(g){if(!g||!g.exercises.length)return false;if(/^rest\b/i.test
 function restCopy(g){const notes=(g&&g.exercises||[]).map(e=>e.notes).filter(Boolean);return notes.join(' ')||'No session today. Recover and come back fresh.'}
 function shortTitle(s){const cut=String(s||'Extras').split('—')[0].split(' - ')[0].trim();return cut.length>42?cut.slice(0,40)+'…':cut}
 function showEl(id,on){const el=$(id);if(el)el.hidden=!on}
-function paintHomeWorkout(){const el=$('homeFocus');if(!el)return;const today=todayKey();
+function putText(id,text){const el=$(id);if(el)el.textContent=text}
+function paintHomeOverview(g,t){const left=g.calories-t.cal,leftText=r0(left).toLocaleString(),goalText=g.calories?g.calories.toLocaleString():'–',eatenText=r0(t.cal).toLocaleString(),pctText=(g.calories?r0(t.cal/g.calories*100):0)+'%';
+const leftEl=$('left');if(leftEl){leftEl.textContent=leftText;leftEl.style.color=left<0?'#ff8a8a':''}
+putText('goal',goalText);putText('eaten',eatenText);putText('pct',pctText);
+const nut=$('nutLeft');if(nut){nut.textContent=leftText;nut.style.color=left<0?'#ff8a8a':''}
+putText('nutGoal',goalText);putText('nutEaten',eatenText);putText('nutPct',pctText);
+if($('homeRing')){const size=118,stroke=11;ring($('homeRing'),size,stroke,g.calories?t.cal/g.calories:0,'url(#hgr)','<defs><linearGradient id="hgr"><stop offset="0" stop-color="#8ecbff"/><stop offset="1" stop-color="#4fa8ff"/></linearGradient></defs>')}
+if($('homeBars')){$('homeBars').innerHTML=[['Protein','p','protein','#ff5f8f'],['Carbs','c','carbs','#ffd166'],['Fat','f','fat','#7ae7c7']].map(([n,k,gk,col])=>{const goalN=+g[gk]||0,have=+t[k]||0,frac=goalN?Math.max(0,Math.min(have/goalN,1)):0;return `<div class="hbar"><b>${n}</b><span>${r0(have)} / ${r0(goalN)}g</span><div class="track"><i style="width:${(frac*100).toFixed(1)}%;background:${col}"></i></div></div>`}).join('')}
+if($('homeDate')&&sel){$('homeDate').textContent=parse(sel).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'}).toUpperCase()}}
+function paintHomeWorkout(){const el=$('homeFocus');if(!el)return;const count=$('homeCount'),fill=$('homeFill'),today=todayKey();
 const planData=splitData&&splitData.plans&&splitData.plans[plan];
-if(!planData){el.textContent=splitLoading?'Loading today’s session…':'Open Workout for today’s session.';return}
-const g=groupSplit(planData.rows)[today];
-if(!g||!g.exercises.length){el.textContent=FULL[today]+' has nothing in this plan yet.';return}
-if(isRestDay(g)){el.textContent=(g.focus||'Rest day')+' · '+FULL[today];return}
-const ex=g.exercises.filter(e=>!isRestName(e.name)),doneN=ex.filter(e=>e.done).length;
-el.textContent=(g.focus||FULL[today])+(ex.length?' · '+doneN+' of '+ex.length+' done':'')}
+let name='Today’s workout',meta=splitLoading?'Loading today’s session…':'Open Workout for today’s session.',frac=0;
+if(planData){const g=groupSplit(planData.rows)[today];
+if(!g||!g.exercises.length){name=FULL[today];meta='Nothing in this plan yet.'}
+else if(isRestDay(g)){name=g.focus||'Rest day';meta='Rest day'}
+else{const ex=g.exercises.filter(e=>!isRestName(e.name)),doneN=ex.filter(e=>e.done).length;name=g.focus||FULL[today];meta=ex.length?(ex.length+' exercise'+(ex.length===1?'':'s')+' · '+doneN+' completed'):'';frac=ex.length?doneN/ex.length:0}}
+el.textContent=name;if(count)count.textContent=meta;if(fill)fill.style.width=(frac*100).toFixed(1)+'%'}
 function paintChrome(){
 [['tabHome','home'],['tabNutrition','nutrition'],['tabWorkout','split'],['tabProgress','progress'],['tabProfile','profile']].forEach(([id,key])=>{const b=$(id);if(!b)return;const on=mode===key;b.classList.toggle('on',on);b.setAttribute('aria-current',on?'page':'false')});
 const dash=mode==='home'||mode==='nutrition'||mode==='progress';
 $('dash').style.display=dash?'block':'none';
 $('splitView').style.display=mode==='split'?'block':'none';
 if($('profileView'))$('profileView').style.display=mode==='profile'?'block':'none';
-showEl('cardCalories',mode==='home'||mode==='nutrition');
-showEl('cardMacros',mode==='home'||mode==='nutrition');
-showEl('cardWorkout',mode==='home');
-showEl('cardQuick',mode==='home');
+showEl('homeView',mode==='home');
+showEl('homeHead',mode==='home');
+showEl('dayHead',mode!=='home');
+showEl('cardCalories',mode==='nutrition');
+showEl('cardMacros',mode==='nutrition');
 showEl('cardMeals',mode==='nutrition');
 showEl('library',mode==='nutrition');
 showEl('cardWeek',mode==='progress');
 showEl('cardWeight',mode==='progress');
-const dayNav=dash;
+const dayNav=mode==='nutrition'||mode==='progress';
 $('prev').style.visibility=dayNav?'visible':'hidden';
 $('next').style.visibility=dayNav?'visible':'hidden';
 if(mode==='split'){$('dlabel').firstChild.nodeValue='My Split';$('dsub').textContent=plan==='break'?'Break split':'Semester split'}
@@ -451,7 +460,14 @@ splitData=null;splitErr='';splitMsg='';setup(true)};
 $('prev').onclick=()=>{sel=shift(sel,-1);render()};$('next').onclick=()=>{if(sel<D.today){sel=shift(sel,1);render()}};
 $('ref').onclick=beginRefresh;
 $('tabbar').onclick=e=>{const b=e.target.closest('button[data-mode]');if(!b)return;setMode(b.dataset.mode)};
+function showEntry(which){const box=$('homeEntry');if(!box)return;const same=!box.hidden&&box.dataset.which===which;box.dataset.which=which;box.hidden=same;
+if($('qaWeight'))$('qaWeight').hidden=which!=='weight';if($('qaWater'))$('qaWater').hidden=which!=='water';
+if($('logWater'))$('logWater').classList.toggle('on',!same&&which==='water');if($('logWeight'))$('logWeight').classList.toggle('on',!same&&which==='weight');
+if(!same){const inp=$(which==='weight'?'qW':'qH');if(inp)inp.focus()}}
 if($('logFood'))$('logFood').onclick=()=>{if(canEdit())openFoodFlow('Snack');else setMode('nutrition')};
+if($('logWater'))$('logWater').onclick=()=>showEntry('water');
+if($('logWeight'))$('logWeight').onclick=()=>showEntry('weight');
+if($('homeProfile'))$('homeProfile').onclick=()=>setMode('profile');
 $('splitView').onclick=e=>{const t=e.target.closest('[data-act]');if(!t)return;const act=t.dataset.act;
 if(act==='plan'){plan=t.dataset.plan==='break'?'break':'semester';LS.setItem('jim_split_plan',plan);splitMsg='';renderSplit();return}
 if(act==='day'){splitDay=t.dataset.day;splitMsg='';renderSplit();return}
