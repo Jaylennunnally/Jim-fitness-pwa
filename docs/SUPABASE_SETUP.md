@@ -133,7 +133,7 @@ After it is on `main`:
 1. On the phone, open `https://jaylennunnally.github.io/Jim-fitness-pwa/?backend=supabase`
 2. You should see **Project URL**, **Publishable or anon key**, **Email**, and **Password**. You should not see the `/exec` box.
 3. Paste the project URL and the publishable (anon) key. Sign in with the email and password from step 5.
-4. Nutrition and My Split should load from Supabase. Checking an exercise writes back to Supabase.
+4. Nutrition and Workout should load from Supabase. Checking an exercise writes back to Supabase.
 
 To use the Google Sheet again, open `https://jaylennunnally.github.io/Jim-fitness-pwa/?backend=sheet`. The sheet was never deleted.
 

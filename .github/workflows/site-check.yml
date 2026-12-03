@@ -96,7 +96,7 @@ jobs:
           await d.waitForURL(/demo=1/, { timeout: 15000 });
           await d.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
           if (await d.locator('#refreshing').isVisible()) errs.push('Refresh spinner was visible before a refresh');
-          await d.click('#tabSplit');
+          await d.click('#tabWorkout');
           await d.waitForSelector('#splitFocus');
           await d.click('#splitDays button[data-day="Mon"]');
           const mon = await d.locator('#splitBody').innerText();
@@ -120,7 +120,7 @@ jobs:
           if (!(await d.locator('#splitFocus').innerText()).includes('Break push')) errs.push('Break split did not switch');
           await d.reload({ waitUntil: 'networkidle' });
           await d.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
-          await d.click('#tabSplit');
+          await d.click('#tabWorkout');
           const remembered = await d.getAttribute('#planSeg button[data-plan="break"]', 'class');
           if (!remembered || remembered.indexOf('on') < 0) errs.push('Semester/Break choice was not remembered');
           if (sheetHits.length) errs.push('Demo mode contacted a sheet');
@@ -178,7 +178,7 @@ jobs:
           });
           await livePage.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
           await livePage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
-          await livePage.click('#tabSplit');
+          await livePage.click('#tabWorkout');
           await livePage.click('#splitDays button[data-day="Mon"]');
           await livePage.waitForSelector('button.ex');
           const rowBtn = livePage.getByRole('button', { name: /Flat bench press/ });
@@ -293,7 +293,7 @@ jobs:
           await s.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
           const openedAt = Date.now();
           if (!splitAt.length || splitAt[0] > openedAt) errs.push('Split was not preloaded before the tab was opened');
-          await s.click('#tabSplit');
+          await s.click('#tabWorkout');
           const cachedBtn = s.getByRole('button', { name: /Cached squat/ });
           await cachedBtn.waitFor({ timeout: 2000 });
           if (await cachedBtn.getAttribute('aria-pressed') !== 'true') errs.push('Cached check was not restored');
@@ -306,7 +306,7 @@ jobs:
           await s.click('#ref');
           await s.waitForSelector('#refreshing:not([hidden])', { timeout: 2000 });
           const spinBox = await s.locator('#refreshing').boundingBox();
-          const tabBox = await s.locator('#views').boundingBox();
+          const tabBox = await s.locator('#tabbar').boundingBox();
           if (!spinBox || !tabBox || spinBox.y > tabBox.y) errs.push('Refresh spinner is not at the top of My Split');
           if (!(await s.locator('#status').innerText()).startsWith('Updating')) errs.push('Pull-to-refresh did not mark status Updating');
           await s.waitForFunction(() => { const el = document.getElementById('refreshing'); return el && el.hidden; }, { timeout: 5000 });
@@ -314,12 +314,12 @@ jobs:
           if (afterPull.length !== 1 || afterPull[0].style !== 'LIGHT') errs.push('Refresh did not finish with one light haptic');
           if (!/Updated/.test(await s.locator('#status').innerText())) errs.push('Updated line missing after My Split refresh');
           if (!(await s.locator('#splitBody').innerText()).includes('Pulled squat')) errs.push('Pull-to-refresh did not replace the split');
-          await s.click('#tabDash');
+          await s.click('#tabNutrition');
           if (await s.locator('#dash').isHidden()) errs.push('Nutrition tab did not show');
           await s.click('#ref');
           await s.waitForSelector('#refreshing:not([hidden])', { timeout: 2000 });
           const dashSpin = await s.locator('#refreshing').boundingBox();
-          const dashTabs = await s.locator('#views').boundingBox();
+          const dashTabs = await s.locator('#tabbar').boundingBox();
           if (!dashSpin || !dashTabs || dashSpin.y > dashTabs.y) errs.push('Refresh spinner is not at the top of Nutrition');
           await s.waitForFunction(() => { const el = document.getElementById('refreshing'); return el && el.hidden; }, { timeout: 5000 });
           const afterDash = await s.evaluate(() => window.__haptics.length);
@@ -353,7 +353,7 @@ jobs:
           });
           await sk.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
           await sk.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
-          await sk.click('#tabSplit');
+          await sk.click('#tabWorkout');
           await sk.waitForSelector('.skel', { timeout: 2000 });
           const skelText = await sk.locator('body').innerText();
           if (skelText.includes('Reading the sheet') || skelText.includes('Loading today')) errs.push('First load still uses the big loading text');
@@ -418,7 +418,7 @@ jobs:
           }, { iso:raceSeed.iso, week:raceSeed.week, day:raceSeed.day });
           await racePage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
           await racePage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
-          await racePage.click('#tabSplit');
+          await racePage.click('#tabWorkout');
           const held = racePage.getByRole('button', { name: /Held lift/ });
           await held.waitFor({ timeout: 2000 });
           await held.click();
@@ -434,7 +434,7 @@ jobs:
           if (await held.getAttribute('aria-pressed') !== 'true') errs.push('A late preload overwrote a newer check');
           await racePage.reload({ waitUntil: 'domcontentloaded' });
           await racePage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
-          await racePage.click('#tabSplit');
+          await racePage.click('#tabWorkout');
           const heldAgain = racePage.getByRole('button', { name: /Held lift/ });
           await heldAgain.waitFor({ timeout: 2000 });
           if (await heldAgain.getAttribute('aria-pressed') === 'true') errs.push('Force-close during a save kept the unconfirmed check');
@@ -471,7 +471,7 @@ jobs:
           });
           await rapidPage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
           await rapidPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
-          await rapidPage.click('#tabSplit');
+          await rapidPage.click('#tabWorkout');
           const rapidBtn = rapidPage.getByRole('button', { name: /Rapid press/ });
           await rapidBtn.waitFor({ timeout: 4000 });
           await rapidBtn.click();
@@ -517,7 +517,7 @@ jobs:
           }, { iso:offSeed.iso, week:offSeed.week, day:offSeed.day });
           await offPage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
           await offPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
-          await offPage.click('#tabSplit');
+          await offPage.click('#tabWorkout');
           await offPage.getByRole('button', { name: /Saved lift/ }).waitFor({ timeout: 2000 });
           await offPage.click('#ref');
           await offPage.waitForSelector('#refreshing:not([hidden])', { timeout: 2000 });
@@ -563,7 +563,7 @@ jobs:
           });
           await pendPage.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
           await pendPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
-          await pendPage.click('#tabSplit');
+          await pendPage.click('#tabWorkout');
           const pendBtn = pendPage.getByRole('button', { name: /Pending press/ });
           await pendBtn.waitFor({ timeout: 4000 });
           await pendBtn.click();
@@ -603,7 +603,7 @@ jobs:
           }, { iso:weekSeed.iso, day:weekSeed.day });
           await weekPage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
           await weekPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
-          await weekPage.click('#tabSplit');
+          await weekPage.click('#tabWorkout');
           const oldWeek = weekPage.getByRole('button', { name: /Old week press/ });
           await oldWeek.waitFor({ timeout: 2000 });
           if (await oldWeek.getAttribute('aria-pressed') === 'true') errs.push('A new week kept last week’s checks');
@@ -674,8 +674,9 @@ jobs:
           }, { iso:switchSeed.iso, week:switchSeed.week, day:switchSeed.day });
           await switchPage.goto('http://localhost:8080/', { waitUntil: 'domcontentloaded' });
           await switchPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
-          await switchPage.click('#tabSplit');
+          await switchPage.click('#tabWorkout');
           await switchPage.getByRole('button', { name: /Old lift/ }).waitFor({ timeout: 2000 });
+          await switchPage.click('#tabProfile');
           await switchPage.click('#reset');
           await switchPage.fill('#sUrl', 'https://script.google.com/macros/s/OTHER/exec');
           await switchPage.fill('#sKey', 'other-token');
@@ -685,7 +686,7 @@ jobs:
           const leftover = await switchPage.evaluate(() => localStorage.getItem('jim_split') || '');
           if (leftover.includes('Old lift')) errs.push('Old split cache survived a connection change');
           releaseSwitch();
-          await switchPage.click('#tabSplit');
+          await switchPage.click('#tabWorkout');
           await switchPage.getByRole('button', { name: /New lift/ }).waitFor({ timeout: 4000 });
           releaseSwitch();
           await switchPage.waitForTimeout(200);
@@ -721,7 +722,7 @@ jobs:
           });
           await dayPage.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
           await dayPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
-          await dayPage.click('#tabSplit');
+          await dayPage.click('#tabWorkout');
           await dayPage.getByRole('button', { name: /Today press/ }).waitFor({ timeout: 4000 });
           const beforeDay = await dayPage.locator('#splitDays button.today').getAttribute('data-day');
           await dayPage.evaluate(() => {
@@ -835,6 +836,7 @@ jobs:
           });
           await keepPage.goto('http://localhost:8080/', { waitUntil: 'networkidle' });
           await keepPage.waitForSelector('#splash', { state: 'detached', timeout: 10000 });
+          await keepPage.click('#tabProfile');
           await keepPage.click('#reset');
           await settleConnect(keepPage, '#sheetConnect');
           await keepPage.click('#pickSupabase');
