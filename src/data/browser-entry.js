@@ -86,3 +86,28 @@ export async function query(extra) {
   if (extra && typeof extra === 'object') return repo.mutate(extra);
   return repo.handle(extra);
 }
+
+export async function searchFoods(queryText, history) {
+  const current = getClient();
+  if (!current) throw new Error('Add your Supabase project URL and publishable key first.');
+  const { data, error } = await current.functions.invoke('food-search', {
+    body: {
+      query: String(queryText || '').slice(0, 80),
+      history: Array.isArray(history) ? history.slice(0, 40) : []
+    }
+  });
+  if (error) {
+    let message = error.message || 'Food search failed';
+    try {
+      if (error.context && typeof error.context.json === 'function') {
+        const body = await error.context.json();
+        if (body && body.error) message = String(body.error);
+      }
+    } catch {
+      // Keep the client message. It does not include API keys.
+    }
+    throw new Error(message);
+  }
+  if (!data || data.error) throw new Error((data && data.error) || 'Food search failed');
+  return data;
+}

@@ -43,8 +43,9 @@ The secret key can read and write every row. It stays in `.env` on your computer
 4. You should see success, with no error at the bottom.
 5. New query again. Paste `supabase/migrations/0002_security_and_history.sql` and run that too. You should see success.
 6. If the dry run says it could not compare with Supabase, or extras did not land, paste `supabase/migrations/0003_import_extras_and_diff.sql` and run that as well. Then run the import command again. It fills only the missing rows.
+7. New query again. Paste `supabase/migrations/0004_food_search_and_merge.sql` and run it. You should see success. This is the Add Food migration. It adds columns and a merge/undo pair. It does not delete foods. Running it twice is safe. **Add Food on the phone needs this file.** If you skip it, saving a searched food says to run 0004.
 
-Run each file once, 0001 first, then 0002. If the editor says the tables already exist, that file was already applied.
+Run each file in order: 0001, then 0002, then 0003 if you need it, then 0004. If the editor says the tables already exist, that file was already applied.
 
 Optional, if you already use the Supabase CLI: `supabase link` this project, then `supabase db push`. If that command complains, use the SQL editor above. The result is the same.
 
@@ -160,6 +161,51 @@ A free project **pauses after about a week** without enough database activity. S
 A paused project can be restored for **up to a year**: open it and choose **Resume project**. The data comes back. There are no automatic backups on Free, so keep the Google Sheet until you have used Supabase for a while and you trust it.
 
 One person, or a small App Store launch, stays inside these limits. If the dashboard shows a quota warning, stop and read it before you upgrade.
+
+## 9. Add Food search (free sources only)
+
+Recent foods and My Foods work as soon as 0004 has been run and the phone is on `?backend=supabase`. Search across other food databases needs one Edge Function. You deploy it. The keys stay in the Supabase dashboard. They do not go in this repo, in `.env`, or on the phone.
+
+Checked against the source sites on 2 December 2026:
+
+- Open Food Facts search needs no key. The function sends a User-Agent that names this app.
+- [USDA FoodData Central API key signup](https://fdc.nal.usda.gov/api-key-signup) is free. No card.
+- [fatsecret Platform API](https://platform.fatsecret.com/api-editions) Basic edition is free, self sign-up, 5,000 calls a day, US foods only. [Register](https://platform.fatsecret.com/register) and create an application to get a client id and client secret. Do not turn on a paid Premier plan. The function only asks for the free `basic` scope and the US region.
+- [fatsecret attribution](https://platform.fatsecret.com/attribution) is required. Anywhere a fatsecret food is on screen, including after you save it, the app shows **Powered by fatsecret Platform API** and links to [their terms](https://platform.fatsecret.com/terms). Open Food Facts rows are labeled and link back to Open Food Facts. USDA rows are labeled USDA FoodData Central. A Verified badge is only for USDA Foundation and SR Legacy foods, or a fatsecret row the API itself marks verified.
+
+fatsecret’s terms say the only values from a search that you may store indefinitely are `food_id` and `serving_id`. Other nutrition text from that search is supposed to be refreshed within about 24 hours, unless they mark it as storable. This app does not save search result pages. When you tap Add, it stores one food you chose (including those two ids) and the meal log, and it keeps the attribution on that food. If you would rather not keep fatsecret numbers in My Foods, leave the fatsecret secrets unset. Search still uses Open Food Facts, and USDA if that key is set.
+
+### Secrets (dashboard, not the repo)
+
+1. In the Supabase project, open **Edge Functions**.
+2. Open **Secrets** (on some screens this is **Project Settings → Edge Functions → Secrets**, or a **Manage secrets** button on the Edge Functions page).
+3. Add these three names. Paste each value once. Do not put them in GitHub, in chat, or in `.env`.
+
+| Secret name | Where the value comes from |
+| --- | --- |
+| `USDA_API_KEY` | The key from the USDA signup page |
+| `FATSECRET_CLIENT_ID` | fatsecret application client id |
+| `FATSECRET_CLIENT_SECRET` | fatsecret application client secret |
+
+Leave a row out to skip that source. Open Food Facts has no secret. `SUPABASE_URL` and `SUPABASE_ANON_KEY` are already provided to Edge Functions by Supabase. You do not paste those.
+
+### Deploy the function
+
+The function is more than one file (`supabase/functions/food-search/` plus `src/data/foodSearch.js`). Pasting only `index.js` into the dashboard editor will not see the other files. Use the CLI from this project folder so the files stay together.
+
+1. Install the CLI if you do not have it: `npm install -g supabase` (or use `npx supabase`, which does not need a global install).
+2. `npx supabase login` and finish the browser sign-in.
+3. Project ref: it is the letters before `.supabase.co` in your project URL. For `https://abcdefgh.supabase.co` the ref is `abcdefgh`.
+4. `npx supabase link --project-ref abcdefgh`
+5. `npx supabase functions deploy food-search`
+
+Do not pass the USDA or fatsecret keys on the command line. The deploy command reads them from the secrets you saved in the dashboard. The function refuses a call that is not signed in.
+
+After it deploys, on the phone open `?backend=supabase`, pick a meal, tap **Add food**, type a name, and tap **Search**. Each result shows its source. If a secret is missing, that source is skipped and the screen says so. The other sources still show.
+
+### Merge duplicate foods
+
+If the same food was saved more than once, Nutrition shows **Duplicate foods**. Tap it, read the list (the one that will be kept, and the ones that will be archived), uncheck any you want to leave, then **Merge selected**. Logged calories do not change. The extra rows stay in the database. **Undo last merge** puts the links and the archived rows back. Nothing in that step deletes a food.
 
 ## Not in this change
 

@@ -34,7 +34,11 @@ async function selectAll(makeQuery) {
 }
 
 function throwIf(error) {
-  if (error) throw new Error(error.message);
+  if (!error) return;
+  if (/archived_at|source_id|serving_source_id|serving_grams|food_merges|merge_foods|undo_food_merge|schema cache/i.test(error.message || '')) {
+    throw new Error('Run migration 0004 in the Supabase SQL editor, then try again.');
+  }
+  throw new Error(error.message);
 }
 
 export function createRepository(supabase, { today = localToday } = {}) {
@@ -46,25 +50,50 @@ export function createRepository(supabase, { today = localToday } = {}) {
     return user;
   }
 
-  async function dashboard() {
-    const day = today();
-    const [targets, meals, daily, foods] = await Promise.all([
-      selectAll(() => supabase.from('macro_targets').select('effective_date, calories, protein, carbs, fat').order('effective_date', { ascending: true })),
-      selectAll(() => supabase.from('meal_entries').select('id, eaten_on, meal_slot, food_id, name, brand, servings, calories, protein, carbs, fat').order('eaten_on', { ascending: true })),
-      selectAll(() => supabase.from('daily_logs').select('log_date, weight_lb, weight_kg, water_l').order('log_date', { ascending: true })),
-      selectAll(() => supabase.from('foods').select('id, name, brand, serving_label, calories, protein, carbs, fat').order('name', { ascending: true }))
-    ]);
-    const view = toDashboard({ targets, meals, daily }, day);
-    view.library = foods.map(row => ({
+  async function loadFoods() {
+    const rich = 'id, name, brand, serving_label, serving_qty, serving_unit, serving_grams, calories, protein, carbs, fat, source, source_id, serving_source_id, verified, archived_at, created_at';
+    try {
+      return await selectAll(() => supabase.from('foods').select(rich).is('archived_at', null).order('name', { ascending: true }));
+    } catch (error) {
+      if (!/column|schema cache|archived_at|source_id/i.test(error.message || '')) throw error;
+      return selectAll(() => supabase.from('foods').select('id, name, brand, serving_label, calories, protein, carbs, fat').order('name', { ascending: true }));
+    }
+  }
+
+  function libraryRow(row) {
+    return {
       id: row.id,
       name: row.name || '',
       brand: row.brand || '',
       serving: row.serving_label || '1 serving',
+      grams: row.serving_grams == null || row.serving_grams === '' ? null : Number(row.serving_grams),
       calories: Number(row.calories) || 0,
       protein: Number(row.protein) || 0,
       carbs: Number(row.carbs) || 0,
-      fat: Number(row.fat) || 0
-    }));
+      fat: Number(row.fat) || 0,
+      source: row.source || 'manual',
+      sourceId: row.source_id || '',
+      servingId: row.serving_source_id || '',
+      verified: row.verified === true
+    };
+  }
+
+  async function dashboard() {
+    const day = today();
+    const [targets, meals, daily, foods] = await Promise.all([
+      selectAll(() => supabase.from('macro_targets').select('effective_date, calories, protein, carbs, fat').order('effective_date', { ascending: true })),
+      selectAll(() => supabase.from('meal_entries').select('id, eaten_on, meal_slot, food_id, name, brand, servings, calories, protein, carbs, fat, created_at').order('eaten_on', { ascending: true })),
+      selectAll(() => supabase.from('daily_logs').select('log_date, weight_lb, weight_kg, water_l').order('log_date', { ascending: true })),
+      loadFoods()
+    ]);
+    const view = toDashboard({ targets, meals, daily }, day);
+    view.library = foods.map(libraryRow);
+    view.undoMerge = '';
+    const { data: merges, error: mergeError } = await supabase.from('food_merges').select('id, created_at').is('undone_at', null).order('created_at', { ascending: false }).limit(1);
+    if (mergeError && !/food_merges|schema cache|does not exist|relation/i.test(mergeError.message || '')) {
+      throw new Error(mergeError.message);
+    }
+    if (!mergeError && merges && merges[0]) view.undoMerge = merges[0].id;
     return view;
   }
 
@@ -343,16 +372,37 @@ export function createRepository(supabase, { today = localToday } = {}) {
     throwIf(error);
   }
 
+  const FOOD_SOURCES = ['manual', 'openfoodfacts', 'usda', 'fatsecret'];
+
+  function foodSource(value) {
+    const source = String(value || 'manual');
+    if (!FOOD_SOURCES.includes(source)) throw new Error('Unknown food source');
+    return source;
+  }
+
+  function emptyToNull(value) {
+    const text = String(value || '').trim();
+    return text || null;
+  }
+
   function foodRow(user, body) {
+    const grams = body.grams == null || body.grams === '' ? null : num(body.grams, 'Grams', 0, 10000);
     return {
       user_id: user.id,
       name: requiredText(body.name, 'Name', 200),
       brand: clip(body.brand, 200),
       serving_label: clip(body.serving || '1 serving', 80) || '1 serving',
+      serving_qty: body.servingQty == null || body.servingQty === '' ? null : num(body.servingQty, 'Serving size', 0.001, 10000),
+      serving_unit: emptyToNull(clip(body.servingUnit, 40)),
+      serving_grams: grams,
       calories: num(body.calories || 0, 'Calories', 0, 20000),
       protein: num(body.protein || 0, 'Protein', 0, 2000),
       carbs: num(body.carbs || 0, 'Carbs', 0, 2000),
-      fat: num(body.fat || 0, 'Fat', 0, 2000)
+      fat: num(body.fat || 0, 'Fat', 0, 2000),
+      source: foodSource(body.source),
+      source_id: emptyToNull(clip(body.sourceId, 80)),
+      serving_source_id: emptyToNull(clip(body.servingId, 80)),
+      verified: body.verified === true
     };
   }
 
@@ -371,7 +421,79 @@ export function createRepository(supabase, { today = localToday } = {}) {
   async function deleteFood(id) {
     await requireUser();
     if (!id) throw new Error('That food is missing');
-    const { error } = await supabase.from('foods').delete().eq('id', id);
+    const { error } = await supabase.from('foods').update({
+      archived_at: new Date().toISOString(),
+      merged_into: null
+    }).eq('id', id);
+    if (error && /archived_at|column|schema cache/i.test(error.message || '')) {
+      throw new Error('Run migration 0004 in the Supabase SQL editor, then try again.');
+    }
+    throwIf(error);
+  }
+
+  async function ensureFood(user, body) {
+    if (body.foodId) return body.foodId;
+    const source = foodSource(body.source);
+    const sourceId = emptyToNull(clip(body.sourceId, 80));
+    if (source !== 'manual' && sourceId) {
+      const { data, error } = await supabase.from('foods').select('id').eq('source', source).eq('source_id', sourceId).is('archived_at', null).maybeSingle();
+      throwIf(error);
+      if (data && data.id) return data.id;
+    }
+    const row = foodRow(user, body);
+    const { data, error } = await supabase.from('foods').insert(row).select('id').single();
+    throwIf(error);
+    return data.id;
+  }
+
+  async function logFood(body) {
+    const user = await requireUser();
+    const date = body.date;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error('bad date');
+    const servings = num(body.servings == null || body.servings === '' ? 1 : body.servings, 'Servings', 0.001, 100);
+    const per = {
+      calories: num(body.calories || 0, 'Calories', 0, 20000),
+      protein: num(body.protein || 0, 'Protein', 0, 2000),
+      carbs: num(body.carbs || 0, 'Carbs', 0, 2000),
+      fat: num(body.fat || 0, 'Fat', 0, 2000)
+    };
+    const foodId = body.saveFood === false ? null : await ensureFood(user, { ...body, calories: per.calories, protein: per.protein, carbs: per.carbs, fat: per.fat });
+    const row = {
+      user_id: user.id,
+      eaten_on: date,
+      meal_slot: requiredText(body.meal || 'Other', 'Meal', 40),
+      food_id: foodId,
+      name: requiredText(body.name, 'Name', 200),
+      brand: clip(body.brand, 200),
+      servings,
+      calories: num(per.calories * servings, 'Calories', 0, 20000),
+      protein: num(per.protein * servings, 'Protein', 0, 2000),
+      carbs: num(per.carbs * servings, 'Carbs', 0, 2000),
+      fat: num(per.fat * servings, 'Fat', 0, 2000),
+      source: 'app',
+      client_mutation_id: body.clientMutationId || null
+    };
+    const query = row.client_mutation_id
+      ? supabase.from('meal_entries').upsert(row, { onConflict: 'user_id,client_mutation_id' })
+      : supabase.from('meal_entries').insert(row);
+    const { error } = await query.select('id').single();
+    throwIf(error);
+  }
+
+  async function mergeFoods(body) {
+    await requireUser();
+    const canonicalId = String(body.canonicalId || '');
+    const duplicateIds = Array.isArray(body.duplicateIds) ? [...new Set(body.duplicateIds.filter(id => id && id !== canonicalId))] : [];
+    if (!canonicalId || !duplicateIds.length) throw new Error('Pick a food to keep and at least one duplicate');
+    const { error } = await supabase.rpc('merge_foods', { p_canonical: canonicalId, p_duplicates: duplicateIds });
+    throwIf(error);
+  }
+
+  async function undoFoodMerge(body) {
+    await requireUser();
+    const id = body.id || body.mergeId;
+    if (!id) throw new Error('That merge is missing');
+    const { error } = await supabase.rpc('undo_food_merge', { p_merge: id });
     throwIf(error);
   }
 
@@ -590,6 +712,9 @@ export function createRepository(supabase, { today = localToday } = {}) {
     if (op === 'deleteMeal') { await deleteMeal(body.id); return dashboard(); }
     if (op === 'saveFood') { await saveFood(body); return dashboard(); }
     if (op === 'deleteFood') { await deleteFood(body.id); return dashboard(); }
+    if (op === 'logFood') { await logFood(body); return dashboard(); }
+    if (op === 'mergeFoods') { await mergeFoods(body); return dashboard(); }
+    if (op === 'undoFoodMerge') { await undoFoodMerge(body); return dashboard(); }
     if (op === 'saveDay') { await saveDay(body); return split(); }
     if (op === 'saveExercise') { await saveExercise(body); return split(); }
     if (op === 'deleteExercise') { await deleteExercise(body.id); return split(); }
@@ -611,7 +736,7 @@ export function createRepository(supabase, { today = localToday } = {}) {
 
   return {
     handle, mutate, dashboard, add, split, splitDone, listReminders, saveReminder, logMeal,
-    saveGoals, saveMeal, deleteMeal, saveFood, deleteFood, saveDay, saveExercise, deleteExercise,
+    saveGoals, saveMeal, deleteMeal, saveFood, deleteFood, logFood, mergeFoods, undoFoodMerge, saveDay, saveExercise, deleteExercise,
     reorderExercises, saveExtra, deleteExtra, reorderExtras
   };
 }

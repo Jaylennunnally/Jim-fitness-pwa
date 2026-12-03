@@ -1,4 +1,4 @@
-const V='jim-shell-v9',SHELL=['./','index.html','demo.html','app.js','manifest.json','icon-192.png','icon-512.png','apple-touch-icon.png','demo.js','src/data/install.js','src/data/backend.js'];
+const V='jim-shell-v10',SHELL=['./','index.html','demo.html','app.js','manifest.json','icon-192.png','icon-512.png','apple-touch-icon.png','demo.js','src/data/install.js','src/data/backend.js','src/data/foodSearch.js'];
 // Precache from the network, not from HTTP cache. GitHub Pages sends max-age=600, and
 // cache.addAll would store that stale copy under the new name.
 async function putFresh(cache,url){
