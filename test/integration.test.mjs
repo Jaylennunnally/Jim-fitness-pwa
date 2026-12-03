@@ -60,6 +60,7 @@ if (!databaseUrl) {
     await assert.rejects(() => client.query('select count(*) from public.macro_targets'), /permission denied/);
     await client.query('reset role');
     await client.query(readFileSync(new URL('../supabase/migrations/0003_import_extras_and_diff.sql', import.meta.url), 'utf8'));
+    await client.query(readFileSync(new URL('../supabase/migrations/0004_food_search_and_merge.sql', import.meta.url), 'utf8'));
     await client.query('set role service_role');
     await client.query('select count(*) from public.macro_targets');
     await client.query('reset role');
@@ -103,12 +104,62 @@ if (!databaseUrl) {
     ));
     assert.equal(still.rows[0].name, 'Oats');
 
+    const dup = await asUser(client, USER_A, () => client.query(
+      `insert into public.foods (user_id, name, calories) values ($1, 'Oats (large)', 150) returning id`,
+      [USER_A]
+    ));
+    const dupId = dup.rows[0].id;
+    await asUser(client, USER_A, () => client.query(
+      `insert into public.meal_entries (user_id, eaten_on, name, food_id, calories) values ($1, '2026-12-02', 'Oats (large)', $2, 150)`,
+      [USER_A, dupId]
+    ));
+    const merged = await asUser(client, USER_A, () => client.query(
+      'select public.merge_foods($1, $2::uuid[]) as id',
+      [foodId, [dupId]]
+    ));
+    const mergeId = merged.rows[0].id;
+    const pointed = await asUser(client, USER_A, () => client.query(
+      'select food_id from public.meal_entries where name = $1',
+      ['Oats (large)']
+    ));
+    assert.equal(pointed.rows[0].food_id, foodId);
+    const archived = await asUser(client, USER_A, () => client.query(
+      'select archived_at is not null as archived, merged_into from public.foods where id = $1',
+      [dupId]
+    ));
+    assert.equal(archived.rows[0].archived, true);
+    assert.equal(archived.rows[0].merged_into, foodId);
+    const stillThere = await asUser(client, USER_A, () => client.query('select count(*)::int as n from public.foods where id = $1', [dupId]));
+    assert.equal(stillThere.rows[0].n, 1);
+    const hiddenMerge = await asUser(client, USER_B, () => client.query('select id from public.food_merges'));
+    assert.equal(hiddenMerge.rows.length, 0);
+    await assert.rejects(
+      () => asUser(client, USER_B, () => client.query('select public.merge_foods($1, $2::uuid[])', [foodId, [dupId]])),
+      /not in your library|permission denied/
+    );
+    await asUser(client, USER_A, () => client.query('select public.undo_food_merge($1)', [mergeId]));
+    const restored = await asUser(client, USER_A, () => client.query(
+      'select archived_at is null as active from public.foods where id = $1',
+      [dupId]
+    ));
+    assert.equal(restored.rows[0].active, true);
+    const mealBack = await asUser(client, USER_A, () => client.query(
+      'select food_id from public.meal_entries where name = $1',
+      ['Oats (large)']
+    ));
+    assert.equal(mealBack.rows[0].food_id, dupId);
+    await client.query('begin');
+    await client.query(`select set_config('request.jwt.claim.role', 'anon', true)`);
+    await client.query('set local role anon');
+    await assert.rejects(() => client.query('select public.merge_foods($1, $2::uuid[])', [foodId, [dupId]]), /permission denied/);
+    await client.query('rollback');
+
     await asUser(client, USER_B, () => client.query(
       `delete from public.meal_entries where food_id = $1`,
       [foodId]
     ));
     const afterDelete = await asUser(client, USER_A, () => client.query('select count(*)::int as n from public.meal_entries'));
-    assert.equal(afterDelete.rows[0].n, 1);
+    assert.equal(afterDelete.rows[0].n, 2);
 
     await client.query('begin');
     await client.query(`select set_config('request.jwt.claim.role', 'anon', true)`);

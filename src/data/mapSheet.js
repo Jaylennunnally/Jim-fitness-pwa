@@ -585,6 +585,7 @@ export function toDashboard(rows, today = localToday()) {
       item: row.name || row.item || '',
       brand: row.brand || '',
       servings: Number(row.servings) || 1,
+      loggedAt: row.created_at || row.loggedAt || '',
       cal: Number(row.calories != null ? row.calories : row.cal) || 0,
       p: Number(row.protein != null ? row.protein : row.p) || 0,
       c: Number(row.carbs != null ? row.carbs : row.c) || 0,

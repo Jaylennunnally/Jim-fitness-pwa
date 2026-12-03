@@ -4,3 +4,7 @@ project_id = "jim-fitness"
 
 [db]
 major_version = 15
+
+# food-search checks the signed-in user's JWT. No key lives in this file.
+[functions.food-search]
+verify_jwt = true

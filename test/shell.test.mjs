@@ -7,7 +7,7 @@ const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
 const version = (sw.match(/const V='(jim-shell-v\d+)'/) || [])[1];
 
 test('the running shell version is the same in the worker and the page', () => {
-  assert.equal(version, 'jim-shell-v9');
+  assert.equal(version, 'jim-shell-v10');
   assert.match(app, new RegExp("const SHELL_V='" + version + "'"));
   assert.match(app, /el\.id='build'/);
   assert.match(app, /updateViaCache:'none'/);

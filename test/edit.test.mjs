@@ -204,6 +204,54 @@ test('meals and foods can be added, edited, and deleted', async () => {
   assert.equal(supabase.tables.foods.find(food => food.id === 'f1').name, 'Steel oats');
   const afterDelete = await repo.mutate({ op: 'deleteFood', id: 'f1' });
   assert.equal(afterDelete.library.some(food => food.id === 'f1'), false);
+  assert.equal(supabase.tables.foods.some(food => food.id === 'f1'), true);
+  assert.ok(supabase.tables.foods.find(food => food.id === 'f1').archived_at);
+});
+
+test('logging an outside food saves one copy and a second log reuses it', async () => {
+  const { supabase, repo } = repoFor({ day: '2026-12-02' });
+  const first = await repo.mutate({
+    op: 'logFood',
+    date: '2026-12-02',
+    meal: 'Breakfast',
+    name: 'Oikos Pro Shake',
+    brand: 'Oikos',
+    serving: '1 bottle',
+    grams: 207,
+    servings: 1,
+    calories: 140,
+    protein: 25,
+    carbs: 5,
+    fat: 2,
+    source: 'usda',
+    sourceId: 'fdc-1',
+    verified: false,
+    clientMutationId: 'log-1'
+  });
+  assert.equal(first.food.filter(row => row.item === 'Oikos Pro Shake').length, 1);
+  assert.equal(first.library.filter(row => row.sourceId === 'fdc-1').length, 1);
+  const copyId = first.library.find(row => row.sourceId === 'fdc-1').id;
+  const second = await repo.mutate({
+    op: 'logFood',
+    date: '2026-12-02',
+    meal: 'Snack',
+    name: 'Oikos Pro Shake',
+    brand: 'Oikos',
+    serving: '1 bottle',
+    servings: 2,
+    calories: 140,
+    protein: 25,
+    carbs: 5,
+    fat: 2,
+    source: 'usda',
+    sourceId: 'fdc-1',
+    clientMutationId: 'log-2'
+  });
+  assert.equal(supabase.tables.foods.filter(row => row.source_id === 'fdc-1').length, 1);
+  const logged = second.food.find(row => row.meal === 'Snack' && row.item === 'Oikos Pro Shake');
+  assert.equal(logged.cal, 280);
+  assert.equal(logged.foodId, copyId);
+  assert.equal(logged.servings, 2);
 });
 
 test('split days and exercises edit, reorder, and show up on the payload', async () => {
