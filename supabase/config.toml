@@ -6,5 +6,7 @@ project_id = "jim-fitness"
 major_version = 15
 
 # food-search checks the signed-in user's JWT. No key lives in this file.
+# The CLI looks for index.ts unless this entrypoint is set.
 [functions.food-search]
 verify_jwt = true
+entrypoint = "./functions/food-search/index.js"
