@@ -1,11 +1,11 @@
 (function(){
 const $=id=>document.getElementById(id),LS=localStorage;
-let D=null,sel=null,mode='dash',splitData=null,splitErr='',splitMsg='',splitLoading=false,splitReq=0,mutRev=0,dashRev=0,editRev=0,splitSavedAt=0,dashNote='',holdUpdating=false,refreshTicket=0,editor=null,tmpSeq=1,foodFlow=null,foodPreviewArmed=false;
+let D=null,sel=null,mode='home',splitData=null,splitErr='',splitMsg='',splitLoading=false,splitReq=0,mutRev=0,dashRev=0,editRev=0,splitSavedAt=0,dashNote='',holdUpdating=false,refreshTicket=0,editor=null,tmpSeq=1,foodFlow=null,foodPreviewArmed=false;
 let dashFlight=null,splitFlight=null,dashAbort=null,splitAbort=null,saveAbort=null;
 const desired=new Map(),confirmed=new Map(),acked=new Map(),queues=new Map();
 const SPLIT_KEY='jim_split',SPLIT_FRESH_MS=15000,API_MS=15000,CACHE_V=1;
 const DEMO=/[?&]demo=1\b/.test(location.search);
-const SHELL_V='jim-shell-v11';
+const SHELL_V='jim-shell-v12';
 const EDIT_PREVIEW=/[?&]editpreview=1\b/.test(location.search);
 function canEdit(){return EDIT_PREVIEW||(!DEMO&&jimBackend()==='supabase')}
 function extraSection(title){const text=String(title||'').toLowerCase();if(/\b(cardio|conditioning|treadmill|bike|run|jog)\b/.test(text))return 'cardio';if(/\b(abs|core)\b/.test(text))return 'abs';return 'extra'}
@@ -71,7 +71,7 @@ $('wt').innerHTML=`<div style="display:flex;justify-content:space-between;align-
 ${w.map((x,i)=>`<circle cx="${X(i)}" cy="${Y(x.weight)}" r="3" fill="#8ecbff"/>`).join('')}<text x="10" y="${H-4}">${w[0].date.slice(5)}</text><text x="${W-10}" y="${H-4}" text-anchor="end">${w[w.length-1].date.slice(5)}</text></svg>`}
 if($('goalEdit'))$('goalEdit').innerHTML=canEdit()?'<button type="button" class="btn wide addrow" data-act="goal">Edit goal</button>':'';
 if($('library'))$('library').innerHTML=mergeCard();
-paintChrome();armFoodPreview()}
+paintChrome();paintHomeWorkout();armFoodPreview()}
 function status(s){if(holdUpdating&&!String(s).startsWith('Updating'))return;$('status').textContent=s}
 function showSpin(on){const el=$('refreshing');if(el)el.hidden=!on;const btn=$('ref');if(btn)btn.setAttribute('aria-busy',on?'true':'false')}
 function callNative(fn){try{fn()}catch(e){}}
@@ -95,7 +95,7 @@ function bumpMut(){mutRev++;splitReq++;if(splitAbort){try{splitAbort.abort()}cat
 function bumpDash(){dashRev++;if(dashAbort){try{dashAbort.abort()}catch(e){}}dashAbort=null;dashFlight=null}
 function resetFlights(){mutRev++;splitReq++;if(splitAbort){try{splitAbort.abort()}catch(e){}}if(dashAbort){try{dashAbort.abort()}catch(e){}}if(saveAbort){try{saveAbort.abort()}catch(e){}}splitAbort=null;dashAbort=null;saveAbort=new AbortController();splitFlight=null;dashFlight=null;desired.clear();confirmed.clear();acked.clear();queues.clear();splitData=null;splitSavedAt=0;splitErr='';splitMsg='';splitLoading=false;try{LS.removeItem(SPLIT_KEY)}catch(e){}try{LS.removeItem('jim_data')}catch(e){}}
 function waitSaves(){return Promise.all([...queues.values()].map(p=>Promise.resolve(p).catch(()=>{})))}
-async function beginRefresh(){const ticket=++refreshTicket;holdUpdating=true;showSpin(true);status('Updating…');let outcome='error';try{await waitSaves();if(ticket!==refreshTicket)return;const jobs=[load()];if(mode==='split')jobs.push(loadSplit());const results=await Promise.all(jobs);if(ticket!==refreshTicket)return;outcome=results.every(r=>r==='ok')?'ok':'error'}catch(e){if(ticket!==refreshTicket)return;outcome='error'}finally{if(ticket!==refreshTicket)return;holdUpdating=false;showSpin(false);if(outcome==='ok'){hapticLight();paintStatus()}else status(errorStatus())}}
+async function beginRefresh(){const ticket=++refreshTicket;holdUpdating=true;showSpin(true);status('Updating…');let outcome='error';try{await waitSaves();if(ticket!==refreshTicket)return;const jobs=[load()];if(mode==='split'||mode==='home')jobs.push(loadSplit());const results=await Promise.all(jobs);if(ticket!==refreshTicket)return;outcome=results.every(r=>r==='ok')?'ok':'error'}catch(e){if(ticket!==refreshTicket)return;outcome='error'}finally{if(ticket!==refreshTicket)return;holdUpdating=false;showSpin(false);if(outcome==='ok'){hapticLight();paintStatus()}else status(errorStatus())}}
 function todayKey(){return WEEK[(new Date().getDay()+6)%7]}
 function normDay(s){const t=String(s||'').trim();if(!t)return '';const k=t.toLowerCase();
 const map={sun:'Sun',sunday:'Sun',mon:'Mon',monday:'Mon',tue:'Tue',tues:'Tue',tuesday:'Tue',wed:'Wed',wednesday:'Wed',thu:'Thu',thur:'Thu',thurs:'Thu',thursday:'Thu',fri:'Fri',friday:'Fri',sat:'Sat',saturday:'Sat'};
@@ -114,12 +114,35 @@ function isRestName(s){return /^rest(\s|day|$)/i.test(String(s||'').trim())}
 function isRestDay(g){if(!g||!g.exercises.length)return false;if(/^rest\b/i.test(g.focus||''))return true;return g.exercises.every(e=>isRestName(e.name))}
 function restCopy(g){const notes=(g&&g.exercises||[]).map(e=>e.notes).filter(Boolean);return notes.join(' ')||'No session today. Recover and come back fresh.'}
 function shortTitle(s){const cut=String(s||'Extras').split('—')[0].split(' - ')[0].trim();return cut.length>42?cut.slice(0,40)+'…':cut}
-function paintChrome(){const split=mode==='split';
-$('tabDash').classList.toggle('on',!split);$('tabSplit').classList.toggle('on',split);
-$('tabDash').setAttribute('aria-pressed',String(!split));$('tabSplit').setAttribute('aria-pressed',String(split));
-$('dash').style.display=split?'none':'block';$('splitView').style.display=split?'block':'none';
-$('prev').style.visibility=split?'hidden':'visible';$('next').style.visibility=split?'hidden':'visible';
-if(split){$('dlabel').firstChild.nodeValue='My Split';$('dsub').textContent=plan==='break'?'Break split':'Semester split'}}
+function showEl(id,on){const el=$(id);if(el)el.hidden=!on}
+function paintHomeWorkout(){const el=$('homeFocus');if(!el)return;const today=todayKey();
+const planData=splitData&&splitData.plans&&splitData.plans[plan];
+if(!planData){el.textContent=splitLoading?'Loading today’s session…':'Open Workout for today’s session.';return}
+const g=groupSplit(planData.rows)[today];
+if(!g||!g.exercises.length){el.textContent=FULL[today]+' has nothing in this plan yet.';return}
+if(isRestDay(g)){el.textContent=(g.focus||'Rest day')+' · '+FULL[today];return}
+const ex=g.exercises.filter(e=>!isRestName(e.name)),doneN=ex.filter(e=>e.done).length;
+el.textContent=(g.focus||FULL[today])+(ex.length?' · '+doneN+' of '+ex.length+' done':'')}
+function paintChrome(){
+[['tabHome','home'],['tabNutrition','nutrition'],['tabWorkout','split'],['tabProgress','progress'],['tabProfile','profile']].forEach(([id,key])=>{const b=$(id);if(!b)return;const on=mode===key;b.classList.toggle('on',on);b.setAttribute('aria-current',on?'page':'false')});
+const dash=mode==='home'||mode==='nutrition'||mode==='progress';
+$('dash').style.display=dash?'block':'none';
+$('splitView').style.display=mode==='split'?'block':'none';
+if($('profileView'))$('profileView').style.display=mode==='profile'?'block':'none';
+showEl('cardCalories',mode==='home'||mode==='nutrition');
+showEl('cardMacros',mode==='home'||mode==='nutrition');
+showEl('cardWorkout',mode==='home');
+showEl('cardQuick',mode==='home');
+showEl('cardMeals',mode==='nutrition');
+showEl('library',mode==='nutrition');
+showEl('cardWeek',mode==='progress');
+showEl('cardWeight',mode==='progress');
+const dayNav=dash;
+$('prev').style.visibility=dayNav?'visible':'hidden';
+$('next').style.visibility=dayNav?'visible':'hidden';
+if(mode==='split'){$('dlabel').firstChild.nodeValue='My Split';$('dsub').textContent=plan==='break'?'Break split':'Semester split'}
+else if(mode==='profile'){$('dlabel').firstChild.nodeValue='Profile';$('dsub').textContent=''}
+else if(mode==='progress'){$('dlabel').firstChild.nodeValue='Progress'}}
 function exBtn(t,title,primary,secondary){const row=Number(t.row);if(!Number.isFinite(row))return '';const on=!!t.done;
 return `<button type="button" class="ex${on?' on':''}" data-act="done" data-sheet="${esc(t.sheet||'')}" data-row="${row}" data-col="${esc(t.col||'')}" aria-pressed="${on?'true':'false'}"><span class="box">${on?'✓':''}</span><span class="copy"><span class="nm">${esc(title)}</span>${primary?`<span class="rx">${esc(primary)}</span>`:''}${secondary?`<span class="meta">${esc(secondary)}</span>`:''}</span></button>`}
 function xRow(t,item){const row=Number(t.row);if(!Number.isFinite(row))return '';const on=!!t.done;const meta=[item.meta,item.note].filter(Boolean).join(' · ');
@@ -145,7 +168,7 @@ function findMark(sheet,row,col){row=+row;const plans=(splitData&&splitData.plan
 for(const k of Object.keys(plans)){for(const r of (plans[k].rows||[])){if(r.sheet===sheet&&+r.row===row&&(r.col||'Done')===col)return r}}
 for(const b of ((splitData&&splitData.extras&&splitData.extras.blocks)||[])){for(const item of (b.items||[])){if((item.sheet||b.sheet)!==sheet||+item.row!==row)continue;for(const c of (item.checks||[])){if(c.col===col){c.sheet=item.sheet||b.sheet;c.row=item.row;c.name=item.name;return c}}}}
 return null}
-function renderSplit(){if(mode!=='split')return;paintChrome();
+function renderSplit(){if(mode!=='split'){paintHomeWorkout();return}paintChrome();
 const today=todayKey();
 document.querySelectorAll('#planSeg button').forEach(b=>b.classList.toggle('on',b.dataset.plan===plan));
 $('splitDays').innerHTML=WEEK.map(d=>`<button type="button" data-act="day" data-day="${d}" class="${d===splitDay?'on':''}${d===today?' today':''}"><b>${d}</b>${d===today?'<small>Today</small>':''}</button>`).join('');
@@ -178,30 +201,38 @@ bumpMut();paintStatus();flushSave(mark,id,{url:view.url,key:view.key})}
 function flushSave(mark,id,mine){if(queues.has(id))return;if(!saveAbort)saveAbort=new AbortController();
 const job=(async()=>{try{while(acked.get(id)!==desired.get(id)){if(!sameConn(mine,cfg()))return;const want=desired.get(id);
 const q='&action=splitDone&sheet='+encodeURIComponent(mark.sheet||'')+'&row='+encodeURIComponent(String(mark.row))+'&col='+encodeURIComponent(mark.col||'')+'&done='+(want?'1':'0')+'&expect='+encodeURIComponent(mark.name||'');
-try{await api(q,mine,saveAbort.signal);if(!sameConn(mine,cfg()))return;acked.set(id,want);if(desired.get(id)!==want)continue;confirmed.set(id,want);splitMsg='';saveSplitCache();if(mode==='split')renderSplit()}
-catch(e){if(!sameConn(mine,cfg())||e.name==='AbortError'||(e&&e.message==='account-changed'))return;if(desired.get(id)!==want)continue;mark.done=!!acked.get(id);desired.set(id,mark.done);splitMsg=jimBackend()==='supabase'?(e.message||'Could not save that check.'):(e.message==='unauthorized'?'Token rejected. Tap Change connection.':'Couldn’t save. That check was put back.');if(mode==='split')renderSplit();break}}}
+try{await api(q,mine,saveAbort.signal);if(!sameConn(mine,cfg()))return;acked.set(id,want);if(desired.get(id)!==want)continue;confirmed.set(id,want);splitMsg='';saveSplitCache();renderSplit()}
+catch(e){if(!sameConn(mine,cfg())||e.name==='AbortError'||(e&&e.message==='account-changed'))return;if(desired.get(id)!==want)continue;mark.done=!!acked.get(id);desired.set(id,mark.done);splitMsg=jimBackend()==='supabase'?(e.message||'Could not save that check.'):(e.message==='unauthorized'?'Token rejected. Tap Change connection.':'Couldn’t save. That check was put back.');renderSplit();break}}}
 finally{queues.delete(id);if(!holdUpdating)paintStatus();if(sameConn(mine,cfg())&&pendingCount()===0)loadSplit()}})();
 queues.set(id,job)}
 function loadSplit(){
-if(DEMO){splitLoading=false;splitData=window.JIM_DEMO&&window.JIM_DEMO.split?coerceSplit(window.JIM_DEMO.split):null;splitErr=splitData?'':'Sample split is missing.';if(splitData)splitSavedAt=Date.now();if(mode==='split')renderSplit();return Promise.resolve('ok')}
-if(!cfg().url){splitErr='Connect a sheet first.';splitLoading=false;if(mode==='split')renderSplit();return Promise.resolve('error')}
+if(DEMO){splitLoading=false;splitData=window.JIM_DEMO&&window.JIM_DEMO.split?coerceSplit(window.JIM_DEMO.split):null;splitErr=splitData?'':'Sample split is missing.';if(splitData)splitSavedAt=Date.now();renderSplit();return Promise.resolve('ok')}
+if(!cfg().url){splitErr='Connect a sheet first.';splitLoading=false;renderSplit();return Promise.resolve('error')}
 if(pendingCount()>0)return Promise.resolve('stale');
 if(splitFlight)return splitFlight;
 const ctrl=new AbortController();splitAbort=ctrl;
 const job=fetchSplit(ctrl.signal).finally(()=>{if(splitFlight===job){splitFlight=null;if(splitAbort===ctrl)splitAbort=null}});
 splitFlight=job;return job}
 async function fetchSplit(signal){const n=++splitReq,rev=mutRev,mine=cfg(),had=!!splitData;
-if(!had){splitLoading=true;splitErr='';if(mode==='split')renderSplit()}
+if(!had){splitLoading=true;splitErr='';renderSplit()}
 try{const data=await api('&action=split',mine,signal);if(n!==splitReq||rev!==mutRev||!sameConn(mine,cfg()))return 'stale';
-if(!data||!data.plans){splitErr='deploy';splitLoading=false;if(mode==='split')renderSplit();return 'error'}
+if(!data||!data.plans){splitErr='deploy';splitLoading=false;renderSplit();return 'error'}
 if(pendingCount()>0){splitLoading=false;return 'stale'}
 splitData=coerceSplit(data);splitLoading=false;splitErr='';splitSavedAt=Date.now();saveSplitCache();
-if(mode==='split'){renderSplit();if(!holdUpdating)paintStatus()}return 'ok'}
-catch(e){if(n!==splitReq||rev!==mutRev||!sameConn(mine,cfg())||e.name==='AbortError'||(e&&e.message==='account-changed'))return 'stale';splitLoading=false;splitErr=jimBackend()==='supabase'?(e.message||'Could not load'):(e.message==='unauthorized'?'Token rejected. Tap Change connection and check your token.':e.message==='timeout'?'timeout':e.message);if(mode==='split')renderSplit();return 'error'}}
-function setMode(next){mode=next;if(!D)return;if(mode==='split'){hydrateSplit();if(DEMO)loadSplit()}
-render();if(mode!=='split'){paintStatus();return}
+renderSplit();if(mode==='split'&&!holdUpdating)paintStatus();return 'ok'}
+catch(e){if(n!==splitReq||rev!==mutRev||!sameConn(mine,cfg())||e.name==='AbortError'||(e&&e.message==='account-changed'))return 'stale';splitLoading=false;splitErr=jimBackend()==='supabase'?(e.message||'Could not load'):(e.message==='unauthorized'?'Token rejected. Tap Change connection and check your token.':e.message==='timeout'?'timeout':e.message);renderSplit();return 'error'}}
+function setMode(next){
+if(next!=='home'&&next!=='nutrition'&&next!=='split'&&next!=='progress'&&next!=='profile')return;
+if(mode===next){scrollTo(0,0);return}
+hapticLight();mode=next;scrollTo(0,0);
+if(!D){paintChrome();return}
+if(mode==='home'||mode==='split')hydrateSplit();
+if(mode==='split'&&DEMO){loadSplit();render();paintStatus();return}
+render();
+if(mode!=='split'){paintStatus();
+if(mode==='home'){if(DEMO)loadSplit();else if(!splitFlight&&pendingCount()===0&&(!splitData||!splitSavedAt||Date.now()-splitSavedAt>=SPLIT_FRESH_MS))loadSplit()}
+return}
 if(!splitData&&!splitErr)splitLoading=true;renderSplit();paintStatus();
-if(DEMO)return;
 if(splitFlight||holdUpdating||pendingCount()>0||!splitData||!splitSavedAt||Date.now()-splitSavedAt>=SPLIT_FRESH_MS)loadSplit()}
 async function api(extra,c,signal){if(DEMO)throw new Error('Demo mode does not contact a sheet');
 if(jimBackend()==='supabase')return supabaseApi(extra,c,signal);
@@ -282,10 +313,10 @@ async function commitDash(apply,body){if(!D)return;const prev=JSON.parse(JSON.st
 if(jimBackend()!=='supabase'){dashNote='Sample data · nothing is saved';if(!holdUpdating&&mode!=='split')status(dashNote);return}
 const rev=++editRev;bumpDash();try{const data=await supabaseApi(body);if(rev!==editRev)return;if(!data||!data.goals)throw new Error('Could not save');D=data;try{saveData(D)}catch(err){}dashNote=updatedLabel(Date.now());render();if(!holdUpdating&&mode!=='split')status(dashNote)}
 catch(e){if(rev!==editRev||(e&&e.message==='account-changed'))return;D=prev;render();dashNote=(e&&e.message)||'Could not save. That change was put back.';if(!holdUpdating&&mode!=='split')status(dashNote)}}
-async function commitSplit(apply,body){if(!splitData)return;const rev=++editRev;const prev=JSON.parse(JSON.stringify(splitData));apply();if(mode==='split')renderSplit();closeEditor();
+async function commitSplit(apply,body){if(!splitData)return;const rev=++editRev;const prev=JSON.parse(JSON.stringify(splitData));apply();renderSplit();closeEditor();
 if(jimBackend()!=='supabase'){status('Sample data · nothing is saved');return}
-try{await waitSaves();if(rev!==editRev)return;bumpMut();const data=await supabaseApi(body);if(rev!==editRev)return;splitData=coerceSplit(data);splitErr='';splitMsg='';splitSavedAt=Date.now();saveSplitCache();if(mode==='split'){renderSplit();if(!holdUpdating)paintStatus()}}
-catch(e){if(rev!==editRev||(e&&e.message==='account-changed'))return;splitData=prev;splitMsg=(e&&e.message)||'Could not save. That change was put back.';if(mode==='split')renderSplit()}}
+try{await waitSaves();if(rev!==editRev)return;bumpMut();const data=await supabaseApi(body);if(rev!==editRev)return;splitData=coerceSplit(data);splitErr='';splitMsg='';splitSavedAt=Date.now();saveSplitCache();renderSplit();if(mode==='split'&&!holdUpdating)paintStatus()}
+catch(e){if(rev!==editRev||(e&&e.message==='account-changed'))return;splitData=prev;splitMsg=(e&&e.message)||'Could not save. That change was put back.';renderSplit()}}
 function openGoal(){const g=D.goals||{};openEditor({title:'Goal',html:'<p class="hint">From today on. Earlier days keep the old goal. Set calories and protein yourself, for example 1,800 and 175g.</p>'+field('fCal','Calories',g.calories,'type="number" inputmode="decimal"')+field('fP','Protein (g)',g.protein,'type="number" inputmode="decimal"')+field('fC','Carbs (g)',g.carbs,'type="number" inputmode="decimal"')+field('fF','Fat (g)',g.fat,'type="number" inputmode="decimal"'),
 read(){if(val('fCal')===''||val('fP')===''||val('fC')===''||val('fF')==='')return{error:'Fill in calories, protein, carbs, and fat'};return{op:'saveGoals',date:D.today,calories:val('fCal'),protein:val('fP'),carbs:val('fC'),fat:val('fF')}},
 commit(body){return commitDash(()=>{D.goals=Object.assign({},D.goals,{calories:+body.calories||0,protein:+body.protein||0,carbs:+body.carbs||0,fat:+body.fat||0})},body)}})}
@@ -419,7 +450,8 @@ if(jimBackend()==='supabase'){const done=window.jimSupabase&&window.jimSupabase.
 splitData=null;splitErr='';splitMsg='';setup(true)};
 $('prev').onclick=()=>{sel=shift(sel,-1);render()};$('next').onclick=()=>{if(sel<D.today){sel=shift(sel,1);render()}};
 $('ref').onclick=beginRefresh;
-$('tabDash').onclick=()=>setMode('dash');$('tabSplit').onclick=()=>setMode('split');
+$('tabbar').onclick=e=>{const b=e.target.closest('button[data-mode]');if(!b)return;setMode(b.dataset.mode)};
+if($('logFood'))$('logFood').onclick=()=>{if(canEdit())openFoodFlow('Snack');else setMode('nutrition')};
 $('splitView').onclick=e=>{const t=e.target.closest('[data-act]');if(!t)return;const act=t.dataset.act;
 if(act==='plan'){plan=t.dataset.plan==='break'?'break':'semester';LS.setItem('jim_split_plan',plan);splitMsg='';renderSplit();return}
 if(act==='day'){splitDay=t.dataset.day;splitMsg='';renderSplit();return}
@@ -429,7 +461,8 @@ if(act==='add-ex'){openExercise(null);return}
 if(act==='edit-ex'){openExercise(t.dataset.id);return}
 if(act==='edit-extras'){openExtras();return}
 if(act==='done')toggleMark(findMark(t.dataset.sheet,t.dataset.row,t.dataset.col))};
-$('dash').addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t||!canEdit())return;const act=t.dataset.act;
+$('dash').addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;const act=t.dataset.act;
+if(act==='start-workout'){setMode('split');return}if(!canEdit())return;
 if(act==='goal')openGoal();else if(act==='add-meal')openMeal(null);else if(act==='meal')openMeal(t.dataset.id);else if(act==='add-food')openFood(null);else if(act==='food')openFood(t.dataset.id);else if(act==='log-food')openFoodFlow(t.dataset.meal||'Snack');else if(act==='merge-foods')openMerge();else if(act==='undo-merge')undoMerge()});
 $('week').onclick=e=>{const c=e.target.closest('.col');if(c){sel=c.dataset.k;render()}};
 document.querySelectorAll('.qa button').forEach(b=>b.onclick=async()=>{const f=b.dataset.f,inp=f==='weight'?$('qW'):$('qH'),v=parseFloat(inp.value);if(!v)return;
@@ -437,13 +470,13 @@ if(DEMO){$('msg').textContent='Demo mode – nothing is saved';inp.value='';retu
 if(!sameConn(view,cfg())){$('msg').textContent='Connection changed. Reloading…';location.reload();return}
 const mine={url:view.url,key:view.key},rev=dashRev;
 $('msg').textContent='Saving…';try{const d=await api('&action=add&date='+sel+'&field='+f+'&value='+v,mine);if(rev!==dashRev||!sameConn(mine,cfg())){if(!sameConn(mine,cfg()))location.reload();return}D=d;saveData(d);inp.value='';$('msg').textContent=f==='weight'?'Weight logged ✓':'Water added ✓';render()}catch(e){if(e&&e.message==='account-changed')return;$('msg').textContent='Could not save: '+e.message}});
-function rollClock(){const day=todayKey(),wk=weekKey(new Date());let moved=false;if(day!==todaySeen){if(splitDay===todaySeen)splitDay=day;todaySeen=day;moved=true}if(wk!==seenWeek){seenWeek=wk;if(splitData){stripDoneFlags(splitData);desired.clear();confirmed.clear();acked.clear();moved=true;saveSplitCache()}}if(moved&&mode==='split')renderSplit()}
-document.addEventListener('visibilitychange',()=>{if(document.hidden||DEMO)return;rollClock();load();if(mode==='split')loadSplit()});setInterval(()=>{if(!document.hidden&&!DEMO){load();if(mode==='split')loadSplit()}},60000);
+function rollClock(){const day=todayKey(),wk=weekKey(new Date());let moved=false;if(day!==todaySeen){if(splitDay===todaySeen)splitDay=day;todaySeen=day;moved=true}if(wk!==seenWeek){seenWeek=wk;if(splitData){stripDoneFlags(splitData);desired.clear();confirmed.clear();acked.clear();moved=true;saveSplitCache()}}if(moved)renderSplit()}
+document.addEventListener('visibilitychange',()=>{if(document.hidden||DEMO)return;rollClock();load();if(mode==='split'||mode==='home')loadSplit()});setInterval(()=>{if(!document.hidden&&!DEMO){load();if(mode==='split'||mode==='home')loadSplit()}},60000);
 addEventListener('storage',e=>{if(DEMO)return;if(e.key==='jim_url'||e.key==='jim_key')location.reload()});
 paintBuild();
 watchShell();
 // boot: sample mode for previews (?demo=1), cached data instantly, then refresh
-if(DEMO){const go=()=>{if(!window.JIM_DEMO){$('setup').style.display='none';$('app').style.display='none';$('demoFail').style.display='block';setTimeout(hide,200);return}D=window.JIM_DEMO;show();render();dashNote='Sample data · demo mode';status(dashNote);$('reset').textContent='Exit demo';setTimeout(hide,200)};
+if(DEMO){const go=()=>{if(!window.JIM_DEMO){$('setup').style.display='none';$('app').style.display='none';$('demoFail').style.display='block';setTimeout(hide,200);return}D=window.JIM_DEMO;show();render();loadSplit();dashNote='Sample data · demo mode';status(dashNote);$('reset').textContent='Exit demo';setTimeout(hide,200)};
 $('demoRetry').onclick=()=>location.reload();$('demoExit').onclick=()=>{location.href=location.pathname};
 if(window.JIM_DEMO)go();else{const sc=document.createElement('script');sc.src='demo.js';sc.onload=sc.onerror=go;document.head.appendChild(sc)}return}
 function bootSheet(){const cached=readDash();
@@ -453,7 +486,7 @@ if(cached){view=cfg();D=cached;const t=iso(new Date());if(D.today!==t)D.today=t;
 async function bootSupabase(){try{if(window.JIM_DATA_READY)await window.JIM_DATA_READY;const uid=window.jimSupabase&&window.jimSupabase.userId?await window.jimSupabase.userId():'';
 window.JIM_SUPABASE_USER=uid||'';if(!uid){setup(false);setTimeout(hide,500);return}show();hydrateSplit();
 const cached=LS.getItem(supaCacheKey());if(cached){try{const parsed=JSON.parse(cached);if(validDash(parsed)){D=parsed;view=cfg();render()}}catch(e){}}
-const epoch=supaEpoch;const d=await supabaseApi('');if(epoch!==supaEpoch)return;D=d;view=cfg();saveData(d);dashNote=updatedLabel(Date.now());render();status(dashNote);setTimeout(hide,250);if(mode==='split')loadSplit()}
+const epoch=supaEpoch;const d=await supabaseApi('');if(epoch!==supaEpoch)return;D=d;view=cfg();saveData(d);dashNote=updatedLabel(Date.now());render();status(dashNote);setTimeout(hide,250);loadSplit()}
 catch(e){if(e&&e.message==='account-changed')return;setup(false);$('sErr').textContent=e.message||'Could not reach Supabase';setTimeout(hide,500)}}
 function start(){if(jimBackend()==='supabase'){bootSupabase();return}bootSheet()}
 const ready=window.JIM_DATA_READY;
