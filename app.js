@@ -224,7 +224,7 @@ catch(e){if(n!==splitReq||rev!==mutRev||!sameConn(mine,cfg())||e.name==='AbortEr
 function setMode(next){
 if(next!=='home'&&next!=='nutrition'&&next!=='split'&&next!=='progress'&&next!=='profile')return;
 if(mode===next){scrollTo(0,0);return}
-hapticLight();mode=next;scrollTo(0,0);
+mode=next;scrollTo(0,0);
 if(!D){paintChrome();return}
 if(mode==='home'||mode==='split')hydrateSplit();
 if(mode==='split'&&DEMO){loadSplit();render();paintStatus();return}
