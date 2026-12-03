@@ -201,6 +201,8 @@ The function is more than one file (`supabase/functions/food-search/` plus `src/
 
 Do not pass the USDA or fatsecret keys on the command line. The deploy command reads them from the secrets you saved in the dashboard. The function refuses a call that is not signed in.
 
+You do not need Docker. If the CLI warns that Docker is not running, that warning is harmless. Without Docker it bundles the function on Supabase’s servers. The upload is `index.js`, `providers.js`, and `src/data/foodSearch.js`. `supabase/config.toml` sets the entrypoint to `./functions/food-search/index.js` so the CLI does not look for `index.ts` and stop.
+
 After it deploys, on the phone open `?backend=supabase`, pick a meal, tap **Add food**, type a name, and tap **Search**. Each result shows its source. If a secret is missing, that source is skipped and the screen says so. The other sources still show.
 
 ### Merge duplicate foods
