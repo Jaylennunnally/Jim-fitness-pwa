@@ -58,5 +58,19 @@ test('the published app still contains the sheet client and the demo guard', () 
   assert.match(app, /account-changed/);
   assert.match(html, /id="sheetConnect"/);
   assert.match(html, /id="supaConnect" hidden/);
+  assert.match(html, /id="pickSheet"/);
+  assert.match(html, /id="pickSupabase"/);
   assert.match(html, /src="src\/data\/install\.js"/);
+  assert.doesNotMatch(html, /Open this app with <code>\?backend=sheet<\/code>/);
+});
+
+test('the connect screen can switch backends without an address bar', () => {
+  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(app, /function chooseBackend\(next\)/);
+  assert.match(app, /LS\.setItem\('jim_data_backend',next\)/);
+  assert.match(app, /url\.searchParams\.set\('backend',next\)/);
+  assert.match(app, /location\.reload\(\)/);
+  assert.match(app, /if\(q==='supabase'\|\|q==='sheet'\)LS\.setItem\('jim_data_backend',q\)/);
+  const choose = app.slice(app.indexOf('function chooseBackend'), app.indexOf('function supabaseApi'));
+  assert.doesNotMatch(choose, /removeItem\('jim_url'\)|removeItem\('jim_key'\)/);
 });

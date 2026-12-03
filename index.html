@@ -40,6 +40,7 @@ svg text{fill:var(--mute);font-size:10px}
 .nav button:disabled{opacity:.3}.empty b{display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
 .views{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 14px 12px}.views button{height:52px;border:0;border-radius:16px;background:var(--card);color:var(--mute);font-weight:800;font-size:16px}.views button.on{background:var(--baby);color:#0a1128}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg button{height:48px;border:0;border-radius:14px;background:var(--card2);color:var(--ink);font-weight:800;font-size:15px}.seg button.on{background:var(--baby);color:#0a1128}
+#backendSeg{margin:12px 0 18px}#backendLead{margin-bottom:0}
 .banner{color:var(--mute);font-size:13px;line-height:1.4;margin:12px 0 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.banner:empty{display:none}
 .days{display:flex;gap:8px;overflow-x:auto;margin-top:14px;padding-bottom:2px;scrollbar-width:none}.days button{flex:0 0 68px;height:56px;border:0;border-radius:14px;background:var(--card2);color:var(--mute);font-weight:800;padding:0}.days button b{display:block;font-size:14px}.days button small{display:block;font-size:10px;font-weight:700;margin-top:2px}.days button.on{background:var(--baby);color:#0a1128}.days button.today:not(.on){box-shadow:inset 0 0 0 1px var(--baby)}
 .card h2.focus{margin:12px 0 0;font-size:28px;font-weight:800;letter-spacing:-.4px;color:var(--ink);text-transform:none}
@@ -131,6 +132,11 @@ button.mealbtn{width:100%;text-align:left;background:transparent;border:0;color:
 </style></head><body>
 <div id="splash"><img src="icon-512.png" alt="JIM"><p>STAY LOCKED IN</p></div>
 <section id="setup"><img class="logo" src="icon-192.png" alt="" width="64" height="64"><h1>Connect JIM</h1>
+<p id="backendLead">Where does this phone read from?</p>
+<div class="seg" id="backendSeg" role="group" aria-label="Where this phone reads from">
+<button type="button" id="pickSheet" aria-pressed="true">Google Sheet</button>
+<button type="button" id="pickSupabase" aria-pressed="false">Supabase</button>
+</div>
 <div id="sheetConnect">
 <p>JIM reads from <b>your own</b> tracker sheet. Each person (and each phone) connects with their own Apps Script <b>/exec</b> link and their own secret token.</p>
 <ul class="steps"><li>Use the link and token from <b>your</b> copy of the sheet, the one you set with <code>setupToken</code>.</li>
@@ -140,7 +146,7 @@ button.mealbtn{width:100%;text-align:left;background:transparent;border:0;color:
 <label for="sKey">Your token</label><input id="sKey" type="text" placeholder="the secret phrase from your setupToken" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
 </div>
 <div id="supaConnect" hidden>
-<p>This phone will use your Supabase project. Your Google Sheet is still there. Open this app with <code>?backend=sheet</code> on the end of the address to switch back.</p>
+<p>This phone will use your Supabase project. Your Google Sheet link and token stay on this phone. Tap <b>Google Sheet</b> above to switch back. The project URL and publishable key are saved only on this phone.</p>
 <label for="sSupaUrl">Project URL</label><input id="sSupaUrl" type="url" placeholder="https://YOUR_PROJECT.supabase.co" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
 <label for="sSupaKey">Publishable or anon key</label><input id="sSupaKey" type="text" placeholder="sb_publishable_… or the anon key" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
 <label for="sEmail">Email</label><input id="sEmail" type="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
