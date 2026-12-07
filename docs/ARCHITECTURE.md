@@ -1,10 +1,10 @@
 # JIM architecture notes
 
-This is the plan for the pieces that are not built yet, plus the decisions already made in the Supabase migrations. The phone still defaults to the Google Sheet. Nothing in phases 4, 5, or 6 is implemented.
+This is the plan for the pieces that are not built yet, plus the decisions already made in the Supabase migrations. The phone defaults to Supabase and signs in with email. The Google Sheet client is still in the app for demo mode and the unexposed `?backend=sheet` address. Nothing in phases 4, 5, or 6 is implemented.
 
 ## Decision log
 
-1. **Sheet stays the default.** `DATA_BACKEND` / `VITE_DATA_BACKEND` stay `sheet` until someone opens `?backend=supabase`. The existing screens are not rewritten for this.
+1. **Supabase is the default.** The connect screen is email sign-in. A saved `jim_data_backend=sheet` value is rewritten to `supabase`. `?backend=sheet` still runs the sheet client and is not shown in the UI. Demo mode stays on sample data.
 2. **One database on the free plan.** No new paid service. The secret key is only for the import script. The phone uses the publishable or anon key, and Row Level Security does the rest.
 3. **Weight is stored in kilograms.** The current screen still says lb, so the Supabase data layer converts back to pounds before the screen draws. `profiles.units` remembers the preference for a later screen.
 4. **Macro history uses `effective_date`.** That is the effective-from date. A new row is how a goal changes. Days before that date keep the older goal. The column was not renamed, so the first migration still matches.

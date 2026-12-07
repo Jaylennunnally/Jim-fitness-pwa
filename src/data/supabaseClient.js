@@ -25,7 +25,10 @@ export function createSupabaseClient(url, key, { role = 'browser' } = {}) {
     auth: {
       persistSession: !secret,
       autoRefreshToken: !secret,
-      detectSessionInUrl: !secret
+      detectSessionInUrl: !secret,
+      // Email links open in Safari, which does not have the app's PKCE verifier.
+      // Implicit puts the session in the link so the public site can finish it.
+      flowType: 'implicit'
     }
   });
 }
