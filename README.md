@@ -3,23 +3,20 @@ Standalone home-screen app (dark navy / baby blue). Opens instantly from cache, 
 
 Live: **https://jaylennunnally.github.io/Jim-fitness-pwa/** (GitHub Pages paths are case-sensitive – keep the capital **J**.)
 
-No personal data, token, or spreadsheet id lives in this repo: the /exec link and token are typed on the phone and stored only in that phone's localStorage.
+The phone signs in with email and password. Supabase is the only choice on the connect screen. The project URL is built in. A publishable key is public and may be stamped into the app; a secret key is not. The Google Sheet client is still in the code for demo mode and `?backend=sheet`, and it is not shown in Settings.
 
 ## Setup (one person)
 1. Apps Script: replace Code.gs with Code.v2 (from JIM). In `setupToken()` replace `CHANGE-ME-...` with your own long random phrase, Save, choose **setupToken** in the Run menu, click **Run**. Then paste `apps-script/split.gs` at the bottom of Code.gs and add the one hook described under **My Split** below.
 2. Deploy → Manage deployments → pencil → Version: New version, **Who has access: Anyone** → Deploy. (Same /exec link.)
 3. GitHub: Settings → Pages → Deploy from a branch → main / (root) → Save.
-4. iPhone Safari: open https://jaylennunnally.github.io/Jim-fitness-pwa/ → Share → **Add to Home Screen** → open JIM from the icon → paste /exec link + token → Connect.
+4. On the phone, open JIM and sign in with your email and password. Create an account only if you do not already have one.
 
 ## Adding another person
-Everyone uses the same app link, but each person gets their **own** tracker sheet, Apps Script deployment, and token. Never share one person's /exec link or token with someone else – it would show and edit that person's data.
+Each person uses the same app and their own email. Signing in loads only that account’s rows.
 
-Do **not** use File → Make a copy on an existing person's tracker. That would copy their food and weight data, and the script is tied to a specific spreadsheet id, so a copy can still point at the original sheet.
-
-1. Create a new empty spreadsheet with the same tabs and headers (This Week, Food Log, Daily Log, Semester Split, Break Split, Abs & Extras). Leave the logs empty. The split tabs use Day, Focus, #, Exercise, Sets x Reps, Rest, Notes, Done. A day’s later rows can leave Day and Focus blank. Abs & Extras is a stack of small tables: a title row, a header row, then the items. Weekday columns (Mon, Wed, …) are the checkboxes.
-2. Attach a fresh Apps Script pointed at **that new spreadsheet id**. Set a **new** token in `setupToken()` and run it, then Deploy → New deployment → Web app, access **Anyone**. This gives a new /exec link.
-3. On their iPhone, open the app link above in Safari → Add to Home Screen → paste **their** /exec link + token → Connect.
-4. To switch a phone to a different sheet, open **Profile** and tap **Change connection**. Connecting a new link clears the old cached data on that phone. Another open tab on that phone reloads onto the new sheet.
+1. In Supabase, **Authentication → Users → Add user**, and turn on **Auto Confirm**, or they tap **Create an account** on the phone.
+2. They sign in with that email and password.
+3. **Profile → Sign out** asks for the password again next time.
 
 ## My Split
 Tap **Workout** on the bottom bar. It opens on today’s weekday. Tap another day to switch. **Semester** / **Break** is remembered on this phone. Each exercise shows sets x reps, rest, and notes. Tap the row to check it off. That writes the Done box back to the sheet. If the save fails, the check goes back. Abs and the other extras for that day sit underneath.

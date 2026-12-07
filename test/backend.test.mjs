@@ -11,10 +11,11 @@ function jwt(role) {
   return header + '.' + body + '.sig';
 }
 
-test('the data backend defaults to the sheet', () => {
-  assert.equal(resolveDataBackend({}), 'sheet');
-  assert.equal(resolveDataBackend({ vite: '', stored: '' }), 'sheet');
-  assert.equal(resolveDataBackend({ vite: 'nope' }), 'sheet');
+test('the data backend defaults to Supabase', () => {
+  assert.equal(resolveDataBackend({}), 'supabase');
+  assert.equal(resolveDataBackend({ vite: '', stored: '' }), 'supabase');
+  assert.equal(resolveDataBackend({ vite: 'nope' }), 'supabase');
+  assert.equal(resolveDataBackend({ vite: 'sheet' }), 'sheet');
 });
 
 test('a stored phone choice wins over the env flag', () => {
@@ -56,12 +57,18 @@ test('the published app still contains the sheet client and the demo guard', () 
   assert.match(app, /jimBackend\(\)==='supabase'/);
   assert.match(app, /jim_data:supabase:/);
   assert.match(app, /account-changed/);
-  assert.match(html, /id="sheetConnect"/);
-  assert.match(html, /id="supaConnect" hidden/);
-  assert.match(html, /id="pickSheet"/);
-  assert.match(html, /id="pickSupabase"/);
+  assert.match(html, /id="sheetConnect" hidden/);
+  assert.match(html, /id="supaConnect"/);
+  assert.match(html, /id="backendSeg" hidden/);
+  assert.match(html, /id="pickSheet" aria-pressed="true">Google Sheet/);
+  assert.match(html, /id="pickSupabase" aria-pressed="false">Supabase/);
+  assert.match(html, /id="authForm"/);
+  assert.match(html, /id="sEmail"/);
+  assert.match(html, /id="signOut">Sign out/);
   assert.match(html, /src="src\/data\/install\.js"/);
+  assert.doesNotMatch(html, /removeItem/);
   assert.doesNotMatch(html, /Open this app with <code>\?backend=sheet<\/code>/);
+  assert.doesNotMatch(html, /id="sSupaUrl"|id="sSupaKey"/);
 });
 
 test('the connect screen can switch backends without an address bar', () => {
@@ -71,6 +78,17 @@ test('the connect screen can switch backends without an address bar', () => {
   assert.match(app, /url\.searchParams\.set\('backend',next\)/);
   assert.match(app, /location\.reload\(\)/);
   assert.match(app, /if\(q==='supabase'\|\|q==='sheet'\)LS\.setItem\('jim_data_backend',q\)/);
+  assert.match(app, /if\(q==='sheet'\)return/);
+  assert.match(app, /LS\.setItem\('jim_data_backend','supabase'\)/);
+  assert.match(app, /return window\.JIM_DATA_BACKEND;return 'supabase'\}/);
+  assert.match(app, /if\(DEMO\)return 'sheet'/);
+  assert.match(app, /function submitAuth\(\)/);
+  assert.match(app, /signInWithPassword|api\.signIn\(/);
+  assert.match(app, /api\.signUp\(/);
+  assert.match(app, /api\.resetPassword\(/);
+  assert.match(app, /id="signOut"|\$\('signOut'\)/);
   const choose = app.slice(app.indexOf('function chooseBackend'), app.indexOf('function supabaseApi'));
   assert.doesNotMatch(choose, /removeItem\('jim_url'\)|removeItem\('jim_key'\)/);
+  const migrate = app.slice(app.indexOf('function migrateOffSheet'), app.indexOf('function persistBackendFlag'));
+  assert.doesNotMatch(migrate, /removeItem\('jim_url'\)|removeItem\('jim_key'\)|removeItem\('jim_data'\)/);
 });

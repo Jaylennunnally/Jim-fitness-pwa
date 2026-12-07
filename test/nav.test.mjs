@@ -21,7 +21,7 @@ test('the top tabs are a five-item bottom bar', () => {
   assert.match(html, /aria-label="Primary"/);
 });
 
-test('each item opens an existing screen, and Profile says it is coming', () => {
+test('each item opens an existing screen, and Profile can sign out', () => {
   assert.match(html, /id="cardCalories"/);
   assert.match(html, /id="cardMeals"/);
   assert.match(html, /id="splitView"/);
@@ -32,8 +32,9 @@ test('each item opens an existing screen, and Profile says it is coming', () => 
   assert.match(html, /Log water/);
   assert.match(html, /Log weight/);
   assert.match(html, /id="homeBars"/);
-  assert.match(html, /Profile is coming/);
-  assert.match(html, /id="reset">Change connection/);
+  assert.match(html, /id="signOut">Sign out/);
+  assert.match(html, /id="accountEmail"/);
+  assert.match(html, /id="reset" hidden>Change connection/);
   assert.match(app, /data-mode/);
   assert.match(app, /function setMode\(next\)/);
   assert.match(app, /next!=='home'&&next!=='nutrition'&&next!=='split'&&next!=='progress'&&next!=='profile'/);

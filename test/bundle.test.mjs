@@ -12,5 +12,13 @@ test('the browser bundle exports the query API and contains no secret', async ()
   const mod = await import(file.href);
   assert.equal(typeof mod.query, 'function');
   assert.equal(typeof mod.signIn, 'function');
+  assert.equal(typeof mod.signUp, 'function');
+  assert.equal(typeof mod.resetPassword, 'function');
+  assert.equal(typeof mod.updatePassword, 'function');
   assert.equal(typeof mod.hasSession, 'function');
+  assert.match(source, /https:\/\/qrvreqperijwgxvltaoz\.supabase\.co/);
+  assert.match(source, /"sb_publishable_UNSET"|'sb_publishable_UNSET'/);
+  const config = mod.readConfig();
+  assert.equal(config.url, 'https://qrvreqperijwgxvltaoz.supabase.co');
+  assert.equal(config.anonKey, '');
 });
