@@ -16,6 +16,6 @@
   "devDependencies": {
     "esbuild": "^0.25.0",
     "pg": "^8.23.1",
-    "vite": "^6.0.0"
+    "vite": "^8.4.1"
   }
 }
