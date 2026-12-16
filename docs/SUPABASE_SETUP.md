@@ -124,20 +124,25 @@ The sheet's one calorie goal is stored from your first logged day, so older days
 
 Weight on a day is replaced when you log it again. Water is added to that day's total. That matches the Quick add buttons (Log weight, Add water).
 
-## 8. Flip the flag, when you are ready
+## 8. Sign in on the phone
 
-The live site does not have this code until this pull request is merged. Review it first. Leave it unmerged until you want the phone to be able to switch.
+The connect screen is email and password. It does not ask for the project URL or the publishable key. The URL is built in. The publishable key is either stamped into the app (see `.env.example`) or already saved on a phone that connected before (`jim_supabase_anon_key`). Signing in uses that account’s id. Row Level Security then returns that person’s rows. The existing account signs in. It does not sign up again.
 
-After it is on `main`:
+The Google Sheet form is not on the screen. A phone that had saved `jim_data_backend=sheet` moves to Supabase and keeps the old sheet link in storage. Demo mode is unchanged.
 
-1. On the phone, open `https://jaylennunnally.github.io/Jim-fitness-pwa/?backend=supabase`
-2. You should see **Project URL**, **Publishable or anon key**, **Email**, and **Password**. You should not see the `/exec` box.
-3. Paste the project URL and the publishable (anon) key. Sign in with the email and password from step 5.
-4. Nutrition and Workout should load from Supabase. Checking an exercise writes back to Supabase.
+### Free-plan email settings
 
-To use the Google Sheet again, open `https://jaylennunnally.github.io/Jim-fitness-pwa/?backend=sheet`. The sheet was never deleted.
+Do this in the Supabase dashboard for project `qrvreqperijwgxvltaoz`. Stay on the Free plan. Do not turn on custom SMTP.
 
-To try it on your computer before merging, set `VITE_DATA_BACKEND=supabase` in `.env` and run `npm run dev`. Open the local address Vite prints. GitHub Pages is unchanged until you merge.
+1. Open **Authentication → Sign In / Providers → Email**. Leave Email enabled.
+2. For sign-up inside the iPhone app, turn **Confirm email** off. The app then opens as soon as the account is created. The built-in free email is rate-limited and is not required for that path.
+3. If you leave **Confirm email** on, the app says to confirm the email and then sign in. The link opens the Site URL in Safari. Safari does not share its sign-in with the app.
+4. Open **Authentication → URL Configuration**.
+   - Site URL: `https://jaylennunnally.github.io/Jim-fitness-pwa/`
+   - Add these redirect URLs: `https://jaylennunnally.github.io/Jim-fitness-pwa/**`, `http://localhost:5173/**`, and `capacitor://localhost/**`
+5. **Authentication → Users** should already list `jaylennunnally@gmail.com`. Do not add a second user with that email. Sign in with the existing password. That session is the existing user, so the existing rows load.
+
+Password reset sends a link to the Site URL above. Set the new password on that page, then sign in on the phone. No paid add-on is required.
 
 ## Free plan limits
 
@@ -211,7 +216,6 @@ If the same food was saved more than once, Nutrition shows **Duplicate foods**. 
 
 ## Not in this change
 
-- The phone's default is still the Google Sheet.
 - Sign in with Apple is not turned on.
 - The reminder card is a table (`reminders`) only. The screen does not show it yet.
 - An MCP connector for Claude, ChatGPT, Grok, or Copilot is not built yet. The tables and Row Level Security are the base for that.

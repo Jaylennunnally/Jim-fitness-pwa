@@ -5,7 +5,7 @@ let dashFlight=null,splitFlight=null,dashAbort=null,splitAbort=null,saveAbort=nu
 const desired=new Map(),confirmed=new Map(),acked=new Map(),queues=new Map();
 const SPLIT_KEY='jim_split',SPLIT_FRESH_MS=15000,API_MS=15000,CACHE_V=1;
 const DEMO=/[?&]demo=1\b/.test(location.search);
-const SHELL_V='jim-shell-v13';
+const SHELL_V='jim-shell-v14';
 const EDIT_PREVIEW=/[?&]editpreview=1\b/.test(location.search);
 function canEdit(){return EDIT_PREVIEW||(!DEMO&&jimBackend()==='supabase')}
 function extraSection(title){const text=String(title||'').toLowerCase();if(/\b(cardio|conditioning|treadmill|bike|run|jog)\b/.test(text))return 'cardio';if(/\b(abs|core)\b/.test(text))return 'abs';return 'extra'}
@@ -14,17 +14,33 @@ const WEEK=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const FULL={Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Friday',Sat:'Saturday',Sun:'Sunday'};
 let plan=LS.getItem('jim_split_plan')==='break'?'break':'semester';
 let splitDay=WEEK[(new Date().getDay()+6)%7];
+try{const hash=new URLSearchParams(String(location.hash||'').replace(/^#/,''));if(hash.get('type')==='recovery')window.JIM_PASSWORD_RECOVERY=true}catch(e){}
+(function migrateOffSheet(){if(DEMO)return;try{const q=new URLSearchParams(location.search).get('backend');if(q==='sheet')return;if(LS.getItem('jim_data_backend')==='sheet')LS.setItem('jim_data_backend','supabase')}catch(e){}})();
 (function persistBackendFlag(){if(DEMO)return;try{const q=new URLSearchParams(location.search).get('backend');if(q==='supabase'||q==='sheet')LS.setItem('jim_data_backend',q)}catch(e){}})();
-function jimBackend(){if(DEMO)return 'sheet';try{const stored=LS.getItem('jim_data_backend');if(stored==='supabase'||stored==='sheet')return stored}catch(e){}
-if(window.JIM_DATA_BACKEND==='supabase'||window.JIM_DATA_BACKEND==='sheet')return window.JIM_DATA_BACKEND;return 'sheet'}
+function jimBackend(){if(DEMO)return 'sheet';try{const q=new URLSearchParams(location.search).get('backend');if(q==='sheet')return 'sheet'}catch(e){}
+try{const stored=LS.getItem('jim_data_backend');if(stored==='supabase')return 'supabase'}catch(e){}
+if(window.JIM_DATA_BACKEND==='supabase'||window.JIM_DATA_BACKEND==='sheet')return window.JIM_DATA_BACKEND;return 'supabase'}
 let supaEpoch=0;
 function projectRef(){try{return new URL(LS.getItem('jim_supabase_url')||'').hostname.split('.')[0]||'project'}catch(e){return 'project'}}
 function supaCacheKey(){return 'jim_data:supabase:'+projectRef()+':'+(window.JIM_SUPABASE_USER||'')}
 function saveData(d){if(jimBackend()==='supabase'){if(!window.JIM_SUPABASE_USER)return;LS.setItem(supaCacheKey(),JSON.stringify(d));return}LS.setItem('jim_data',JSON.stringify(d))}
 function clearSupaCache(){supaEpoch++;window.JIM_SUPABASE_USER='';D=null;splitData=null;splitSavedAt=0;try{LS.removeItem(SPLIT_KEY)}catch(e){}try{for(let i=LS.length-1;i>=0;i--){const k=LS.key(i);if(k&&k.indexOf('jim_data:supabase:')===0)LS.removeItem(k)}}catch(e){}}
 const cfg=()=>jimBackend()==='supabase'?{url:'supabase',key:'session'}:{url:LS.getItem('jim_url'),key:LS.getItem('jim_key')};
-function paintConnect(){const supa=jimBackend()==='supabase',sheet=$('sheetConnect'),box=$('supaConnect');if(sheet)sheet.hidden=supa;if(box)box.hidden=!supa;
-const sheetBtn=$('pickSheet'),supaBtn=$('pickSupabase');if(sheetBtn){sheetBtn.classList.toggle('on',!supa);sheetBtn.setAttribute('aria-pressed',supa?'false':'true')}if(supaBtn){supaBtn.classList.toggle('on',supa);supaBtn.setAttribute('aria-pressed',supa?'true':'false')}}
+function paintConnect(){const sheetMode=jimBackend()==='sheet',sheet=$('sheetConnect'),box=$('supaConnect'),seg=$('backendSeg');if(sheet)sheet.hidden=!sheetMode;if(box)box.hidden=sheetMode;if(seg)seg.hidden=true;
+const sheetBtn=$('pickSheet'),supaBtn=$('pickSupabase');if(sheetBtn){sheetBtn.classList.toggle('on',sheetMode);sheetBtn.setAttribute('aria-pressed',sheetMode?'true':'false')}if(supaBtn){supaBtn.classList.toggle('on',!sheetMode);supaBtn.setAttribute('aria-pressed',sheetMode?'false':'true')}}
+let authMode='signin';
+function paintAuth(mode){authMode=mode||'signin';const signup=authMode==='signup',forgot=authMode==='forgot',recovery=authMode==='recovery';
+const title=$('authTitle');if(title)title.textContent=signup?'Create account':forgot?'Reset password':recovery?'New password':'Sign in';
+const lead=$('authLead');if(lead)lead.textContent=signup?'Create a JIM account with an email you can open.':forgot?'We’ll email a link if this address has an account.':recovery?'Choose a new password for this account.':'Use the email and password for your account.';
+const submit=$('authSubmit');if(submit)submit.textContent=signup?'Create account':forgot?'Send reset link':recovery?'Save password':'Sign in';
+if($('authPassWrap'))$('authPassWrap').hidden=forgot;if($('authPass2Wrap'))$('authPass2Wrap').hidden=!(signup||recovery);
+const pass=$('sPass');if(pass)pass.autocomplete=signup||recovery?'new-password':'current-password';
+if($('authSwitch')){$('authSwitch').hidden=recovery;$('authSwitch').textContent=signup?'Have an account? Sign in':'Create an account'}
+if($('authForgot')){$('authForgot').hidden=signup||recovery||forgot}}
+function paintAccount(){const supa=!DEMO&&jimBackend()==='supabase';const email=LS.getItem('jim_supabase_email')||'';
+if($('accountEmail'))$('accountEmail').textContent=supa?(email||'Signed in'):'';
+if($('accountHint'))$('accountHint').hidden=!supa;
+if($('signOut'))$('signOut').hidden=!supa;if($('reset'))$('reset').hidden=supa}
 function chooseBackend(next){if(DEMO)return;if(next!=='sheet'&&next!=='supabase')return;if(jimBackend()===next){paintConnect();return}
 try{LS.setItem('jim_data_backend',next)}catch(e){}
 try{const url=new URL(location.href);if(url.searchParams.has('backend')){url.searchParams.set('backend',next);location.replace(url.href);return}}catch(e){}
@@ -151,7 +167,8 @@ $('prev').style.visibility=dayNav?'visible':'hidden';
 $('next').style.visibility=dayNav?'visible':'hidden';
 if(mode==='split'){$('dlabel').firstChild.nodeValue='My Split';$('dsub').textContent=plan==='break'?'Break split':'Semester split'}
 else if(mode==='profile'){$('dlabel').firstChild.nodeValue='Profile';$('dsub').textContent=''}
-else if(mode==='progress'){$('dlabel').firstChild.nodeValue='Progress'}}
+else if(mode==='progress'){$('dlabel').firstChild.nodeValue='Progress'}
+paintAccount()}
 function exBtn(t,title,primary,secondary){const row=Number(t.row);if(!Number.isFinite(row))return '';const on=!!t.done;
 return `<button type="button" class="ex${on?' on':''}" data-act="done" data-sheet="${esc(t.sheet||'')}" data-row="${row}" data-col="${esc(t.col||'')}" aria-pressed="${on?'true':'false'}"><span class="box">${on?'✓':''}</span><span class="copy"><span class="nm">${esc(title)}</span>${primary?`<span class="rx">${esc(primary)}</span>`:''}${secondary?`<span class="meta">${esc(secondary)}</span>`:''}</span></button>`}
 function xRow(t,item){const row=Number(t.row);if(!Number.isFinite(row))return '';const on=!!t.done;const meta=[item.meta,item.note].filter(Boolean).join(' · ');
@@ -270,21 +287,30 @@ const opts={updateViaCache:'none'};
 navigator.serviceWorker.register('sw.js',opts).then(reg=>{if(reg&&reg.update)reg.update().catch(()=>{})}).catch(()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 }
 const mask=u=>{const m=/\/s\/([^/]+)\/exec/.exec(u||'');return m?'…/s/'+m[1].slice(0,4)+'…'+m[1].slice(-4)+'/exec':''};
-function setup(changing){paintConnect();const supa=jimBackend()==='supabase';const cur=supa?'':cfg().url;$('sUrl').value='';$('sKey').value='';$('sErr').textContent='';
-if($('sSupaUrl')){$('sSupaUrl').value=LS.getItem('jim_supabase_url')||'';$('sSupaKey').value=LS.getItem('jim_supabase_anon_key')||'';$('sEmail').value=LS.getItem('jim_supabase_email')||'';$('sPass').value=''}
-$('sCur').textContent=supa?(changing?'This signs out of Supabase on this phone. The Google Sheet is unchanged.':''):(changing&&cur?'This phone is connected to '+mask(cur)+'. Connecting a different link replaces it here.':'');
-$('sCancel').style.display=changing&&cur?'block':'none';$('app').style.display='none';$('setup').style.display='block';scrollTo(0,0)}
+function sayAuth(text,ok){const err=$('sErr');if(!err)return;err.textContent=text||'';err.style.color=ok?'var(--ok)':'#ff8a8a'}
+function setup(changing,mode){paintConnect();paintAuth(mode||(window.JIM_PASSWORD_RECOVERY?'recovery':'signin'));const supa=jimBackend()!=='sheet';const cur=supa?'':cfg().url;$('sUrl').value='';$('sKey').value='';sayAuth('');
+if($('sEmail'))$('sEmail').value=LS.getItem('jim_supabase_email')||'';if($('sPass'))$('sPass').value='';if($('sPass2'))$('sPass2').value='';
+$('sCur').textContent=supa?'':(changing&&cur?'This phone is connected to '+mask(cur)+'. Connecting a different link replaces it here.':'');
+$('sCancel').style.display=!supa&&changing&&cur?'block':'none';$('app').style.display='none';$('setup').style.display='block';scrollTo(0,0);paintAccount()}
 let connTry=0,connCtl=null;
-async function connectSupabase(){const url=$('sSupaUrl').value.trim(),key=$('sSupaKey').value.trim(),email=$('sEmail').value.trim(),password=$('sPass').value;
-if(!url||!key||!email||!password){$('sErr').textContent='Fill in the project URL, the publishable key, your email, and your password.';return}
+async function enterSupabase(session){window.JIM_SUPABASE_USER=(session&&session.user&&session.user.id)||'';
+if(!window.JIM_SUPABASE_USER&&window.jimSupabase&&window.jimSupabase.userId)window.JIM_SUPABASE_USER=await window.jimSupabase.userId();
+if(!window.JIM_SUPABASE_USER)throw new Error('Sign in did not finish. Try again.');
+supaEpoch++;const d=await supabaseApi('');if(!d)throw new Error('No data came back');D=d;sel=null;view=cfg();saveData(d);show();render();status('Connected');sayAuth('');loadSplit()}
+async function submitAuth(){if(DEMO||jimBackend()==='sheet')return;const email=($('sEmail')&&$('sEmail').value||'').trim(),password=$('sPass')?$('sPass').value:'',again=$('sPass2')?$('sPass2').value:'';
+if(!email){sayAuth('Enter your email.');return}
+if(authMode!=='forgot'&&!password){sayAuth('Enter your password.');return}
+if((authMode==='signup'||authMode==='recovery')&&password.length<6){sayAuth('Use a password of at least 6 characters.');return}
+if((authMode==='signup'||authMode==='recovery')&&password!==again){sayAuth('Those passwords don’t match.');return}
 if(window.JIM_DATA_READY){try{await window.JIM_DATA_READY}catch(e){}}
-if(!window.jimSupabase||!window.jimSupabase.signIn){$('sErr').textContent=(window.JIM_DATA_ERROR&&window.JIM_DATA_ERROR.message)||'Supabase did not load. Stay on the Google Sheet for now.';return}
-$('sErr').textContent='Signing in…';$('sGo').disabled=true;
-try{supaEpoch++;const session=await window.jimSupabase.signIn({url:url,anonKey:key,email:email,password:password});$('sPass').value='';
-window.JIM_SUPABASE_USER=session&&session.user&&session.user.id||'';
-const d=await supabaseApi('');if(!d)throw new Error('No data came back');D=d;sel=null;view=cfg();saveData(d);show();render();status('Connected');$('sErr').textContent=''}
-catch(e){$('sErr').textContent=e.message||'Could not sign in'}
-finally{$('sGo').disabled=false}}
+const api=window.jimSupabase;if(!api||(authMode==='forgot'? !api.resetPassword:authMode==='signup'? !api.signUp:authMode==='recovery'? !api.updatePassword:!api.signIn)){sayAuth((window.JIM_DATA_ERROR&&window.JIM_DATA_ERROR.message)||'Sign-in did not load. Try again.');return}
+const btn=$('authSubmit');if(btn)btn.disabled=true;sayAuth(authMode==='forgot'?'Sending…':authMode==='signup'?'Creating account…':authMode==='recovery'?'Saving…':'Signing in…',true);
+try{if(authMode==='forgot'){await api.resetPassword(email);sayAuth('If that email has an account, we sent a reset link. Open it, set a password, then sign in here.',true);return}
+if(authMode==='recovery'){await api.updatePassword(password);window.JIM_PASSWORD_RECOVERY=false;if($('sPass'))$('sPass').value='';if($('sPass2'))$('sPass2').value='';await enterSupabase(null);return}
+if(authMode==='signup'){const session=await api.signUp({email:email,password:password});if($('sPass'))$('sPass').value='';if($('sPass2'))$('sPass2').value='';if(session&&session.needsConfirmation){paintAuth('signin');sayAuth('Check your email and confirm it, then sign in.',true);return}await enterSupabase(session);return}
+const session=await api.signIn({email:email,password:password});if($('sPass'))$('sPass').value='';await enterSupabase(session)}
+catch(e){sayAuth(e.message||'Could not sign in')}
+finally{if(btn)btn.disabled=false}}
 function exKey(e){return (e&&e.id)||('row:'+(e&&e.sheet||'')+':'+(e&&e.row))}
 function realId(id){return id&&String(id).indexOf('row:')!==0&&String(id).indexOf('tmp-')!==0&&String(id).indexOf('meal-')!==0&&String(id).indexOf('food-')!==0?id:''}
 function uid(){try{if(crypto.randomUUID)return crypto.randomUUID()}catch(e){}return 'm'+Date.now()+Math.random().toString(16).slice(2)}
@@ -442,7 +468,10 @@ const move=e.target.closest('[data-move]');if(move&&editor){const dir=+move.data
 $('editorFields').onchange=e=>{if(!editor)return;if(e.target.id==='fPick'){const food=((D&&D.library)||[]).find(f=>f.id===e.target.value);editor.foodId=food?food.id:'';editor.per=food||null;if(!food)return;$('fName').value=food.name;if($('fBrand'))$('fBrand').value=food.brand||'';scaleMeal()}if(e.target.id==='fServ')scaleMeal()};
 if($('pickSheet'))$('pickSheet').onclick=()=>chooseBackend('sheet');
 if($('pickSupabase'))$('pickSupabase').onclick=()=>chooseBackend('supabase');
-$('sGo').onclick=async()=>{if(DEMO)return;if(jimBackend()==='supabase'){await connectSupabase();return}const c={url:$('sUrl').value.trim(),key:$('sKey').value.trim()};
+if($('authForm'))$('authForm').addEventListener('submit',e=>{e.preventDefault();submitAuth()});
+if($('authSwitch'))$('authSwitch').onclick=()=>{paintAuth(authMode==='signup'?'signin':'signup');sayAuth('')};
+if($('authForgot'))$('authForgot').onclick=()=>{paintAuth('forgot');sayAuth('')};
+$('sGo').onclick=async()=>{if(DEMO||jimBackend()!=='sheet')return;const c={url:$('sUrl').value.trim(),key:$('sKey').value.trim()};
 if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(c.url)){$('sErr').textContent='That doesn’t look like an Apps Script web app link. It should start with https://script.google.com/ and end in /exec.';return}
 if(!c.key){$('sErr').textContent='Paste the token from your own setupToken step.';return}
 if(connCtl)connCtl.abort();connCtl=new AbortController();const ctl=connCtl,tryId=++connTry;
@@ -454,8 +483,10 @@ D=d;sel=null;view={url:c.url,key:c.key};try{LS.setItem('jim_data',JSON.stringify
 catch(e){if(tryId!==connTry||e.name==='AbortError')return;$('sErr').textContent=(e.message==='unauthorized'?'Token rejected. ':'Could not connect ('+e.message+'). ')+'Check that the link and token are both from your own sheet, and that the deployment’s access is set to Anyone.'}
 finally{if(tryId===connTry)$('sGo').disabled=false}};
 $('sCancel').onclick=()=>{connTry++;if(connCtl){connCtl.abort();connCtl=null}$('sGo').disabled=false;show();if(mode==='split')hydrateSplit();render();if(mode==='split'){renderSplit();paintStatus()}};
+function signOutAccount(){const done=window.jimSupabase&&window.jimSupabase.signOut?window.jimSupabase.signOut():Promise.resolve();Promise.resolve(done).finally(()=>{clearSupaCache();splitErr='';splitMsg='';setup(false,'signin')})}
+if($('signOut'))$('signOut').onclick=()=>{if(DEMO)return;signOutAccount()};
 $('reset').onclick=()=>{if(DEMO){location.href=location.pathname;return}
-if(jimBackend()==='supabase'){const done=window.jimSupabase&&window.jimSupabase.signOut?window.jimSupabase.signOut():Promise.resolve();Promise.resolve(done).finally(()=>{clearSupaCache();splitErr='';splitMsg='';setup(true)});return}
+if(jimBackend()!=='sheet'){signOutAccount();return}
 splitData=null;splitErr='';splitMsg='';setup(true)};
 $('prev').onclick=()=>{sel=shift(sel,-1);render()};$('next').onclick=()=>{if(sel<D.today){sel=shift(sel,1);render()}};
 $('ref').onclick=beginRefresh;
@@ -499,8 +530,10 @@ function bootSheet(){const cached=readDash();
 if(!cfg().url){setup(false);setTimeout(hide,500);return}
 show();hydrateSplit();const food=load();loadSplit();
 if(cached){view=cfg();D=cached;const t=iso(new Date());if(D.today!==t)D.today=t;render();setTimeout(hide,250)}else food.finally(()=>setTimeout(hide,150))}
-async function bootSupabase(){try{if(window.JIM_DATA_READY)await window.JIM_DATA_READY;const uid=window.jimSupabase&&window.jimSupabase.userId?await window.jimSupabase.userId():'';
-window.JIM_SUPABASE_USER=uid||'';if(!uid){setup(false);setTimeout(hide,500);return}show();hydrateSplit();
+async function bootSupabase(){try{if(window.JIM_DATA_READY)await window.JIM_DATA_READY;
+if(window.JIM_PASSWORD_RECOVERY){setup(false,'recovery');setTimeout(hide,500);return}
+const uid=window.jimSupabase&&window.jimSupabase.userId?await window.jimSupabase.userId():'';
+window.JIM_SUPABASE_USER=uid||'';if(!uid){setup(false,'signin');setTimeout(hide,500);return}show();hydrateSplit();
 const cached=LS.getItem(supaCacheKey());if(cached){try{const parsed=JSON.parse(cached);if(validDash(parsed)){D=parsed;view=cfg();render()}}catch(e){}}
 const epoch=supaEpoch;const d=await supabaseApi('');if(epoch!==supaEpoch)return;D=d;view=cfg();saveData(d);dashNote=updatedLabel(Date.now());render();status(dashNote);setTimeout(hide,250);loadSplit()}
 catch(e){if(e&&e.message==='account-changed')return;setup(false);$('sErr').textContent=e.message||'Could not reach Supabase';setTimeout(hide,500)}}

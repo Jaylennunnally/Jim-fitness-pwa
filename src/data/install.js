@@ -1,12 +1,30 @@
 // Runs in the browser before the app finishes booting.
-// On the default sheet backend this file does not load the Supabase client.
+// The sheet client stays in app.js. This file loads Supabase unless the
+// address is the unexposed ?backend=sheet escape.
 import { resolveDataBackend } from './backend.js';
 
-function storedFlag() {
+function pageBackend() {
   try {
-    return localStorage.getItem('jim_data_backend');
+    const q = new URLSearchParams(location.search).get('backend');
+    if (q === 'sheet' || q === 'supabase') return q;
   } catch {
-    return null;
+    return '';
+  }
+  return '';
+}
+
+function storedFlag() {
+  const query = pageBackend();
+  try {
+    let stored = localStorage.getItem('jim_data_backend');
+    if (query !== 'sheet' && stored === 'sheet') {
+      localStorage.setItem('jim_data_backend', 'supabase');
+      stored = 'supabase';
+    }
+    if (query === 'sheet') return 'sheet';
+    return stored;
+  } catch {
+    return query === 'sheet' ? 'sheet' : null;
   }
 }
 
@@ -19,9 +37,11 @@ function viteFlag(name) {
   }
 }
 
+const query = pageBackend();
+const viteBackend = String(viteFlag('VITE_DATA_BACKEND') || '').toLowerCase();
 const backend = resolveDataBackend({
   stored: storedFlag(),
-  vite: viteFlag('VITE_DATA_BACKEND')
+  vite: query === 'sheet' ? 'sheet' : (viteBackend === 'sheet' ? '' : viteBackend)
 });
 window.JIM_DATA_BACKEND = backend;
 
@@ -31,6 +51,9 @@ async function install() {
   const mod = await import(useSource ? './browser-entry.js' : './jim-data.js');
   window.jimSupabase = {
     signIn: mod.signIn,
+    signUp: mod.signUp,
+    resetPassword: mod.resetPassword,
+    updatePassword: mod.updatePassword,
     signOut: mod.signOut,
     hasSession: mod.hasSession,
     userId: mod.userId,
