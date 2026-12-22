@@ -50,3 +50,15 @@ test('every table has a uuid primary key, timestamps, and row level security', (
   assert.doesNotMatch(sql, /sb_secret_[A-Za-z0-9]/);
   assert.doesNotMatch(sql, /sb_publishable_[A-Za-z0-9]/);
 });
+
+test('migration 0005 adds invoker logging functions and own-account deletion', () => {
+  const extra = readFileSync(new URL('../supabase/migrations/0005_jim_logging_and_account.sql', import.meta.url), 'utf8');
+  assert.match(extra, /create or replace function public\.log_meal/);
+  assert.match(extra, /security invoker/);
+  assert.match(extra, /client_mutation_id/);
+  assert.match(extra, /create or replace function public\.delete_own_account/);
+  assert.match(extra, /grant execute on function public\.log_meal/);
+  assert.doesNotMatch(extra, /create table public\.goals/);
+  assert.doesNotMatch(extra, /create table public\.food_logs/);
+  assert.doesNotMatch(extra, /sb_secret_[A-Za-z0-9]/);
+});

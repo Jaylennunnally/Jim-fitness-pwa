@@ -16,11 +16,13 @@ import { basename, resolve } from 'node:path';
 import { createSupabaseClient } from '../src/data/supabaseClient.js';
 import { scrub } from '../src/data/keys.js';
 import {
+  applyCatchUpWindow,
   assertCommittable,
   assertWritten,
   countPlan,
   csvFilesToApi,
   fileKey,
+  filterPlanByDate,
   importDiff,
   isNewerImport,
   mapApi,
@@ -47,7 +49,7 @@ function loadDotEnv(file = '.env') {
 }
 
 export function parseArgs(argv) {
-  const args = { commit: false, fixture: '', csv: '', userId: '', date: '', prune: false, force: false, allowWarnings: false, rollback: '' };
+  const args = { commit: false, fixture: '', csv: '', userId: '', date: '', from: '', to: '', foodLogThrough: 0, prune: false, force: false, allowWarnings: false, rollback: '' };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (token === '--commit') args.commit = true;
@@ -57,6 +59,9 @@ export function parseArgs(argv) {
     else if (token === '--csv') args.csv = argv[++i] || '';
     else if (token === '--user-id') args.userId = argv[++i] || '';
     else if (token === '--date') args.date = argv[++i] || '';
+    else if (token === '--from') args.from = argv[++i] || '';
+    else if (token === '--to') args.to = argv[++i] || '';
+    else if (token === '--food-log-through') args.foodLogThrough = Number(argv[++i] || 0);
     else if (token === '--prune') args.prune = true;
     else if (token === '--force') args.force = true;
     else if (token === '--allow-warnings') args.allowWarnings = true;
@@ -71,6 +76,7 @@ function helpText() {
     'Import the JIM sheet into Supabase. Dry-run unless you pass --commit.',
     '',
     '  node scripts/migrate-from-sheet.mjs [--fixture file] [--csv dir] [--date YYYY-MM-DD]',
+    '  node scripts/migrate-from-sheet.mjs --from 2026-12-05 --to 2026-12-22 --food-log-through 131',
     '  node scripts/migrate-from-sheet.mjs --commit --user-id <auth user uuid>',
     '  node scripts/migrate-from-sheet.mjs --rollback <batch-id>',
     '',
@@ -78,6 +84,8 @@ function helpText() {
     '--prune is the only way a re-import removes sheet rows. It still keeps rows you edited in Supabase.',
     '--force is required when this account already has rows that did not come from an import.',
     '--date stores the sheet checkboxes on that day. Without it, checks are not copied.',
+    '--from / --to keep meals and daily logs in that date window. Meal ids stay the sheet positions.',
+    '--food-log-through N keeps Food Log spreadsheet rows through N (row 1 is the header).',
     '',
     'Environment (put them in .env, which is not committed):',
     '  JIM_SHEET_URL                 Apps Script /exec link',
@@ -156,7 +164,7 @@ function assertUuid(id) {
 
 function assertDate(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) {
-    throw Object.assign(new Error('--date should be YYYY-MM-DD'), { exitCode: 1 });
+    throw Object.assign(new Error('Dates should be YYYY-MM-DD'), { exitCode: 1 });
   }
 }
 
@@ -353,6 +361,11 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   }
   const explicitDate = args.date || env.JIM_IMPORT_DATE || '';
   if (explicitDate) assertDate(explicitDate);
+  if (args.from) assertDate(args.from);
+  if (args.to) assertDate(args.to);
+  if (args.foodLogThrough && (!Number.isInteger(args.foodLogThrough) || args.foodLogThrough < 2)) {
+    throw Object.assign(new Error('--food-log-through should be a spreadsheet row number, such as 131'), { exitCode: 1 });
+  }
   const userId = args.userId || env.JIM_USER_ID || '';
   const realUser = userId && userId !== '00000000-0000-0000-0000-000000000000' ? userId : '';
   const secret = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -378,13 +391,22 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     }
     throw err;
   }
-  const plan = mapApi(loaded.bundle, explicitDate ? { onDate: explicitDate } : {});
+  const windowed = applyCatchUpWindow(loaded.bundle, {
+    from: args.from,
+    to: args.to,
+    foodLogThrough: args.foodLogThrough
+  });
+  let plan = mapApi(windowed, explicitDate ? { onDate: explicitDate } : {});
+  plan = filterPlanByDate(plan, { from: args.from, to: args.to });
   plan.warnings = [...(loaded.warnings || []), ...(plan.warnings || [])];
   plan.source = sourceLabel(loaded.source);
   const summary = {
     dryRun: !args.commit,
     source: plan.source,
     date: explicitDate || null,
+    from: args.from || null,
+    to: args.to || null,
+    foodLogThrough: args.foodLogThrough || null,
     userId: realUser || null,
     counts: countPlan(plan),
     duplicates: plan.duplicates,

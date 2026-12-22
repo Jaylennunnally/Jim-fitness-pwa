@@ -49,3 +49,5 @@ Locally: `python3 -m http.server 8080` in this folder, then open http://localhos
 
 ## Updating
 When you change any app file, bump the cache name in `sw.js` (`jim-shell-vN`) so installed phones pick up the new version.
+
+JIM can log a meal into the same Supabase tables the phone reads. Run migration 0005, then follow `docs/JIM_LOGGING.md`. Profile has Delete account and a Privacy policy link. The same policy is `privacy.html`.
