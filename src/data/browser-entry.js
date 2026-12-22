@@ -121,6 +121,19 @@ export async function signOut() {
   watching = false;
 }
 
+export async function deleteAccount() {
+  const current = getClient();
+  if (!current) throw missingKeyError();
+  const { error } = await current.rpc('delete_own_account');
+  if (error) {
+    const message = /function|schema cache|could not find|delete_own_account/i.test(error.message || '')
+      ? 'Run migration 0005 in the Supabase SQL editor, then try again.'
+      : error.message;
+    throw new Error(scrub(message, [readConfig().anonKey]));
+  }
+  await signOut();
+}
+
 export async function userId() {
   const current = getClient();
   if (!current) return '';

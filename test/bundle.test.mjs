@@ -16,6 +16,7 @@ test('the browser bundle exports the query API and contains no secret', async ()
   assert.equal(typeof mod.resetPassword, 'function');
   assert.equal(typeof mod.updatePassword, 'function');
   assert.equal(typeof mod.hasSession, 'function');
+  assert.equal(typeof mod.deleteAccount, 'function');
   assert.match(source, /https:\/\/qrvreqperijwgxvltaoz\.supabase\.co/);
   assert.match(source, /"sb_publishable_UNSET"|'sb_publishable_UNSET'/);
   const config = mod.readConfig();

@@ -55,6 +55,7 @@ async function install() {
     resetPassword: mod.resetPassword,
     updatePassword: mod.updatePassword,
     signOut: mod.signOut,
+    deleteAccount: mod.deleteAccount,
     hasSession: mod.hasSession,
     userId: mod.userId,
     searchFoods: mod.searchFoods

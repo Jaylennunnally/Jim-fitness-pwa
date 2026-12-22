@@ -22197,6 +22197,16 @@ async function signOut() {
   client = null;
   watching = false;
 }
+async function deleteAccount() {
+  const current = getClient();
+  if (!current) throw missingKeyError();
+  const { error } = await current.rpc("delete_own_account");
+  if (error) {
+    const message = /function|schema cache|could not find|delete_own_account/i.test(error.message || "") ? "Run migration 0005 in the Supabase SQL editor, then try again." : error.message;
+    throw new Error(scrub(message, [readConfig().anonKey]));
+  }
+  await signOut();
+}
 async function userId() {
   const current = getClient();
   if (!current) return "";
@@ -22242,6 +22252,7 @@ async function searchFoods(queryText, history) {
   return data;
 }
 export {
+  deleteAccount,
   hasSession2 as hasSession,
   query,
   readConfig,

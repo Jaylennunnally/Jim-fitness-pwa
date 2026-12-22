@@ -5,7 +5,7 @@ let dashFlight=null,splitFlight=null,dashAbort=null,splitAbort=null,saveAbort=nu
 const desired=new Map(),confirmed=new Map(),acked=new Map(),queues=new Map();
 const SPLIT_KEY='jim_split',SPLIT_FRESH_MS=15000,API_MS=15000,CACHE_V=1;
 const DEMO=/[?&]demo=1\b/.test(location.search);
-const SHELL_V='jim-shell-v14';
+const SHELL_V='jim-shell-v15';
 const EDIT_PREVIEW=/[?&]editpreview=1\b/.test(location.search);
 function canEdit(){return EDIT_PREVIEW||(!DEMO&&jimBackend()==='supabase')}
 function extraSection(title){const text=String(title||'').toLowerCase();if(/\b(cardio|conditioning|treadmill|bike|run|jog)\b/.test(text))return 'cardio';if(/\b(abs|core)\b/.test(text))return 'abs';return 'extra'}
@@ -40,7 +40,10 @@ if($('authForgot')){$('authForgot').hidden=signup||recovery||forgot}}
 function paintAccount(){const supa=!DEMO&&jimBackend()==='supabase';const email=LS.getItem('jim_supabase_email')||'';
 if($('accountEmail'))$('accountEmail').textContent=supa?(email||'Signed in'):'';
 if($('accountHint'))$('accountHint').hidden=!supa;
-if($('signOut'))$('signOut').hidden=!supa;if($('reset'))$('reset').hidden=supa}
+if($('signOut'))$('signOut').hidden=!supa;if($('reset'))$('reset').hidden=supa;
+if($('deleteAccount'))$('deleteAccount').hidden=!supa;
+if($('privacyLink'))$('privacyLink').hidden=false;
+if(!supa)resetDeleteAccount()}
 function chooseBackend(next){if(DEMO)return;if(next!=='sheet'&&next!=='supabase')return;if(jimBackend()===next){paintConnect();return}
 try{LS.setItem('jim_data_backend',next)}catch(e){}
 try{const url=new URL(location.href);if(url.searchParams.has('backend')){url.searchParams.set('backend',next);location.replace(url.href);return}}catch(e){}
@@ -63,10 +66,11 @@ function ring(svg,size,stroke,frac,color,inner){const r=(size-stroke)/2,C=2*Math
 svg.setAttribute('viewBox',`0 0 ${size} ${size}`);svg.innerHTML=`<circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="#ffffff14" stroke-width="${stroke}"/>
 <circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-f)}" transform="rotate(-90 ${size/2} ${size/2})" style="transition:stroke-dashoffset .6s"/>${inner||''}`}
 function totals(k){return D.food.filter(x=>x.date===k).reduce((a,x)=>(a.cal+=x.cal,a.p+=x.p,a.c+=x.c,a.f+=x.f,a),{cal:0,p:0,c:0,f:0})}
+function homeDay(){return (D&&D.today)||iso(new Date())}
 function render(){if(!D)return;sel=sel||D.today;const g=D.goals,t=totals(sel);
 const dd=parse(sel);if(mode!=='split'){$('dlabel').firstChild.nodeValue=sel===D.today?'Today':sel===shift(D.today,-1)?'Yesterday':dd.toLocaleDateString('en-US',{weekday:'long'});
 $('dsub').textContent=dd.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})}$('next').disabled=sel>=D.today;
-paintHomeOverview(g,t);
+paintHomeOverview(g,totals(homeDay()));
 ring($('calRing'),132,14,g.calories?t.cal/g.calories:0,'url(#gr)','<defs><linearGradient id="gr"><stop offset="0" stop-color="#8ecbff"/><stop offset="1" stop-color="#4fa8ff"/></linearGradient></defs>');
 $('macros').innerHTML=[['Protein','p','protein','var(--p)'],['Carbs','c','carbs','var(--c)'],['Fat','f','fat','var(--f)']].map(([n,k,gk,col],i)=>`<div><svg id="m${i}" width="84" height="84"></svg><b>${r0(t[k])}<span> / ${g[gk]}g</span></b><span>${n} · ${Math.max(0,r0(g[gk]-t[k]))}g left</span></div>`).join('');
 [['p','protein','#ff5f8f'],['c','carbs','#ffd166'],['f','fat','#7ae7c7']].forEach(([k,gk,col],i)=>ring($('m'+i),84,10,t[k]/g[gk],col,`<text x="42" y="46" text-anchor="middle" style="font-size:13px;fill:#f2f6ff;font-weight:700">${r0(t[k]/g[gk]*100)}%</text>`));
@@ -138,7 +142,7 @@ const nut=$('nutLeft');if(nut){nut.textContent=leftText;nut.style.color=left<0?'
 putText('nutGoal',goalText);putText('nutEaten',eatenText);putText('nutPct',pctText);
 if($('homeRing')){const size=118,stroke=11;ring($('homeRing'),size,stroke,g.calories?t.cal/g.calories:0,'url(#hgr)','<defs><linearGradient id="hgr"><stop offset="0" stop-color="#8ecbff"/><stop offset="1" stop-color="#4fa8ff"/></linearGradient></defs>')}
 if($('homeBars')){$('homeBars').innerHTML=[['Protein','p','protein','#ff5f8f'],['Carbs','c','carbs','#ffd166'],['Fat','f','fat','#7ae7c7']].map(([n,k,gk,col])=>{const goalN=+g[gk]||0,have=+t[k]||0,frac=goalN?Math.max(0,Math.min(have/goalN,1)):0;return `<div class="hbar"><b>${n}</b><span>${r0(have)} / ${r0(goalN)}g</span><div class="track"><i style="width:${(frac*100).toFixed(1)}%;background:${col}"></i></div></div>`}).join('')}
-if($('homeDate')&&sel){$('homeDate').textContent=parse(sel).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'}).toUpperCase()}}
+if($('homeDate')){$('homeDate').textContent=parse(homeDay()).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'}).toUpperCase()}}
 function paintHomeWorkout(){const el=$('homeFocus');if(!el)return;const count=$('homeCount'),fill=$('homeFill'),today=todayKey();
 const planData=splitData&&splitData.plans&&splitData.plans[plan];
 let name='Today’s workout',meta=splitLoading?'Loading today’s session…':'Open Workout for today’s session.',frac=0;
@@ -274,7 +278,7 @@ async function fetchDash(signal){const mine=cfg(),rev=dashRev;if(!holdUpdating&&
 catch(e){if(e&&e.message==='account-changed')return 'stale';if(!sameConn(mine,cfg())||e.name==='AbortError')return 'stale';dashNote=jimBackend()==='supabase'?(e.message||'Could not load'):(e.message==='unauthorized'?'Token rejected – tap Change connection':'Offline – showing saved data');if(!holdUpdating&&mode!=='split')status(dashNote);return 'error'}
 const prevFood=D&&D.food;D=d;if(window.jimNative)callNative(()=>window.jimNative.onFoodData(prevFood,d.food,d.today));view=mine;
 try{saveData(d)}catch(e){}
-dashNote=updatedLabel(Date.now());if(!holdUpdating&&mode!=='split')status(dashNote);render();return 'ok'}
+dashNote=updatedLabel(Date.now());if(!holdUpdating&&mode!=='split')status(dashNote);syncLocalDay();render();return 'ok'}
 function hide(){const s=$('splash');if(!s)return;s.style.opacity=0;setTimeout(()=>s.remove(),380)}
 function show(){$('setup').style.display='none';$('demoFail').style.display='none';$('app').style.display='block';paintBuild()}
 function paintBuild(){let el=$('build');if(!el){const reset=$('reset');if(!reset||!reset.parentNode)return;el=document.createElement('p');el.id='build';el.className='fine';reset.parentNode.appendChild(el)}el.textContent=SHELL_V}
@@ -485,6 +489,16 @@ finally{if(tryId===connTry)$('sGo').disabled=false}};
 $('sCancel').onclick=()=>{connTry++;if(connCtl){connCtl.abort();connCtl=null}$('sGo').disabled=false;show();if(mode==='split')hydrateSplit();render();if(mode==='split'){renderSplit();paintStatus()}};
 function signOutAccount(){const done=window.jimSupabase&&window.jimSupabase.signOut?window.jimSupabase.signOut():Promise.resolve();Promise.resolve(done).finally(()=>{clearSupaCache();splitErr='';splitMsg='';setup(false,'signin')})}
 if($('signOut'))$('signOut').onclick=()=>{if(DEMO)return;signOutAccount()};
+let deleteArmed=false;
+function resetDeleteAccount(){deleteArmed=false;if($('deleteAccount'))$('deleteAccount').textContent='Delete account';if($('deleteAccountNote'))$('deleteAccountNote').hidden=true;if($('deleteAccountConfirm'))$('deleteAccountConfirm').hidden=true;if($('deleteAccountErr'))$('deleteAccountErr').textContent=''}
+async function confirmDeleteAccount(){if(DEMO||jimBackend()!=='supabase')return;if(!deleteArmed){deleteArmed=true;if($('deleteAccountNote'))$('deleteAccountNote').hidden=false;if($('deleteAccountConfirm'))$('deleteAccountConfirm').hidden=false;if($('deleteAccount'))$('deleteAccount').textContent='Keep account';return}
+const api=window.jimSupabase;if(!api||typeof api.deleteAccount!=='function'){if($('deleteAccountErr'))$('deleteAccountErr').textContent='Account deletion is not ready. Run migration 0005, then try again.';return}
+if($('deleteAccountConfirm'))$('deleteAccountConfirm').disabled=true;
+try{await api.deleteAccount();clearSupaCache();splitErr='';splitMsg='';resetDeleteAccount();setup(false,'signin');sayAuth('Your account was deleted.',true)}
+catch(e){if($('deleteAccountErr'))$('deleteAccountErr').textContent=(e&&e.message)||'Could not delete the account'}
+finally{if($('deleteAccountConfirm'))$('deleteAccountConfirm').disabled=false}}
+if($('deleteAccount'))$('deleteAccount').onclick=()=>{if(deleteArmed){resetDeleteAccount();return}confirmDeleteAccount()};
+if($('deleteAccountConfirm'))$('deleteAccountConfirm').onclick=()=>confirmDeleteAccount();
 $('reset').onclick=()=>{if(DEMO){location.href=location.pathname;return}
 if(jimBackend()!=='sheet'){signOutAccount();return}
 splitData=null;splitErr='';splitMsg='';setup(true)};
@@ -515,10 +529,14 @@ $('week').onclick=e=>{const c=e.target.closest('.col');if(c){sel=c.dataset.k;ren
 document.querySelectorAll('.qa button').forEach(b=>b.onclick=async()=>{const f=b.dataset.f,inp=f==='weight'?$('qW'):$('qH'),v=parseFloat(inp.value);if(!v)return;
 if(DEMO){$('msg').textContent='Demo mode – nothing is saved';inp.value='';return}
 if(!sameConn(view,cfg())){$('msg').textContent='Connection changed. Reloading…';location.reload();return}
-const mine={url:view.url,key:view.key},rev=dashRev;
-$('msg').textContent='Saving…';try{const d=await api('&action=add&date='+sel+'&field='+f+'&value='+v,mine);if(rev!==dashRev||!sameConn(mine,cfg())){if(!sameConn(mine,cfg()))location.reload();return}D=d;saveData(d);inp.value='';$('msg').textContent=f==='weight'?'Weight logged ✓':'Water added ✓';render()}catch(e){if(e&&e.message==='account-changed')return;$('msg').textContent='Could not save: '+e.message}});
-function rollClock(){const day=todayKey(),wk=weekKey(new Date());let moved=false;if(day!==todaySeen){if(splitDay===todaySeen)splitDay=day;todaySeen=day;moved=true}if(wk!==seenWeek){seenWeek=wk;if(splitData){stripDoneFlags(splitData);desired.clear();confirmed.clear();acked.clear();moved=true;saveSplitCache()}}if(moved)renderSplit()}
-document.addEventListener('visibilitychange',()=>{if(document.hidden||DEMO)return;rollClock();load();if(mode==='split'||mode==='home')loadSplit()});setInterval(()=>{if(!document.hidden&&!DEMO){load();if(mode==='split'||mode==='home')loadSplit()}},60000);
+const mine={url:view.url,key:view.key},rev=dashRev,logDay=mode==='home'?homeDay():sel;
+$('msg').textContent='Saving…';try{const d=await api('&action=add&date='+logDay+'&field='+f+'&value='+v,mine);if(rev!==dashRev||!sameConn(mine,cfg())){if(!sameConn(mine,cfg()))location.reload();return}D=d;saveData(d);inp.value='';$('msg').textContent=f==='weight'?'Weight logged ✓':'Water added ✓';render()}catch(e){if(e&&e.message==='account-changed')return;$('msg').textContent='Could not save: '+e.message}});
+let dashTodaySeen=iso(new Date());
+function syncLocalDay(){const today=iso(new Date());const previous=dashTodaySeen;const rolled=previous!==today;dashTodaySeen=today;if(D){D.today=today;if(!sel)sel=today;else if(rolled&&sel===previous)sel=today;else if(sel>today)sel=today}else if(rolled&&sel===previous)sel=today;return rolled}
+function rollClock(){const movedDay=syncLocalDay();const day=todayKey(),wk=weekKey(new Date());let moved=false;if(day!==todaySeen){if(splitDay===todaySeen)splitDay=day;todaySeen=day;moved=true}if(wk!==seenWeek){seenWeek=wk;if(splitData){stripDoneFlags(splitData);desired.clear();confirmed.clear();acked.clear();moved=true;saveSplitCache()}}if(movedDay&&D)render();if(moved)renderSplit()}
+function onResume(){if(document.hidden||DEMO)return;const app=$('app');if(!app||app.style.display==='none')return;rollClock();load();if(mode==='split'||mode==='home')loadSplit()}
+document.addEventListener('visibilitychange',onResume);addEventListener('pageshow',onResume);addEventListener('focus',onResume);
+setInterval(()=>{if(!document.hidden&&!DEMO){rollClock();load();if(mode==='split'||mode==='home')loadSplit()}},60000);
 addEventListener('storage',e=>{if(DEMO)return;if(e.key==='jim_url'||e.key==='jim_key')location.reload()});
 paintBuild();
 watchShell();
@@ -529,13 +547,13 @@ if(window.JIM_DEMO)go();else{const sc=document.createElement('script');sc.src='d
 function bootSheet(){const cached=readDash();
 if(!cfg().url){setup(false);setTimeout(hide,500);return}
 show();hydrateSplit();const food=load();loadSplit();
-if(cached){view=cfg();D=cached;const t=iso(new Date());if(D.today!==t)D.today=t;render();setTimeout(hide,250)}else food.finally(()=>setTimeout(hide,150))}
+if(cached){view=cfg();D=cached;syncLocalDay();render();setTimeout(hide,250)}else food.finally(()=>setTimeout(hide,150))}
 async function bootSupabase(){try{if(window.JIM_DATA_READY)await window.JIM_DATA_READY;
 if(window.JIM_PASSWORD_RECOVERY){setup(false,'recovery');setTimeout(hide,500);return}
 const uid=window.jimSupabase&&window.jimSupabase.userId?await window.jimSupabase.userId():'';
 window.JIM_SUPABASE_USER=uid||'';if(!uid){setup(false,'signin');setTimeout(hide,500);return}show();hydrateSplit();
-const cached=LS.getItem(supaCacheKey());if(cached){try{const parsed=JSON.parse(cached);if(validDash(parsed)){D=parsed;view=cfg();render()}}catch(e){}}
-const epoch=supaEpoch;const d=await supabaseApi('');if(epoch!==supaEpoch)return;D=d;view=cfg();saveData(d);dashNote=updatedLabel(Date.now());render();status(dashNote);setTimeout(hide,250);loadSplit()}
+const cached=LS.getItem(supaCacheKey());if(cached){try{const parsed=JSON.parse(cached);if(validDash(parsed)){D=parsed;view=cfg();syncLocalDay();render()}}catch(e){}}
+const epoch=supaEpoch;const d=await supabaseApi('');if(epoch!==supaEpoch)return;D=d;view=cfg();saveData(d);dashNote=updatedLabel(Date.now());syncLocalDay();render();status(dashNote);setTimeout(hide,250);loadSplit()}
 catch(e){if(e&&e.message==='account-changed')return;setup(false);$('sErr').textContent=e.message||'Could not reach Supabase';setTimeout(hide,500)}}
 function start(){if(jimBackend()==='supabase'){bootSupabase();return}bootSheet()}
 const ready=window.JIM_DATA_READY;

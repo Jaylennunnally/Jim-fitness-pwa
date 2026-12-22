@@ -1,6 +1,6 @@
 # JIM architecture notes
 
-This is the plan for the pieces that are not built yet, plus the decisions already made in the Supabase migrations. The phone defaults to Supabase and signs in with email. The Google Sheet client is still in the app for demo mode and the unexposed `?backend=sheet` address. Nothing in phases 4, 5, or 6 is implemented.
+This is the plan for the pieces that are not built yet, plus the decisions already made in the Supabase migrations. The phone defaults to Supabase and signs in with email. The Google Sheet client is still in the app for demo mode and the unexposed `?backend=sheet` address. Phase 4 is not built. Phase 5 logging functions and Phase 6 account deletion plus the privacy policy are in migration 0005, `scripts/jim-log.mjs`, and `privacy.html`.
 
 ## Decision log
 

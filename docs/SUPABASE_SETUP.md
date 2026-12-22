@@ -44,8 +44,9 @@ The secret key can read and write every row. It stays in `.env` on your computer
 5. New query again. Paste `supabase/migrations/0002_security_and_history.sql` and run that too. You should see success.
 6. If the dry run says it could not compare with Supabase, or extras did not land, paste `supabase/migrations/0003_import_extras_and_diff.sql` and run that as well. Then run the import command again. It fills only the missing rows.
 7. New query again. Paste `supabase/migrations/0004_food_search_and_merge.sql` and run it. You should see success. This is the Add Food migration. It adds columns and a merge/undo pair. It does not delete foods. Running it twice is safe. **Add Food on the phone needs this file.** If you skip it, saving a searched food says to run 0004.
+8. New query again. Paste `supabase/migrations/0005_jim_logging_and_account.sql` and run it. You should see success. This adds the signed-in logging functions JIM uses, and Delete account. Running it twice is safe. **Delete account and `scripts/jim-log.mjs` need this file.**
 
-Run each file in order: 0001, then 0002, then 0003 if you need it, then 0004. If the editor says the tables already exist, that file was already applied.
+Run each file in order: 0001, then 0002, then 0003 if you need it, then 0004, then 0005. If the editor says the tables already exist, that file was already applied.
 
 Optional, if you already use the Supabase CLI: `supabase link` this project, then `supabase db push`. If that command complains, use the SQL editor above. The result is the same.
 
@@ -218,5 +219,6 @@ If the same food was saved more than once, Nutrition shows **Duplicate foods**. 
 
 - Sign in with Apple is not turned on.
 - The reminder card is a table (`reminders`) only. The screen does not show it yet.
-- An MCP connector for Claude, ChatGPT, Grok, or Copilot is not built yet. The tables and Row Level Security are the base for that.
+- An MCP connector for Claude, ChatGPT, Grok, or Copilot is not built yet. Direct logging uses the SQL functions in `docs/JIM_LOGGING.md`.
+- Delete account needs migration 0005. The privacy policy is `privacy.html`.
 - Nothing here was run against a live Supabase project. The SQL was checked for the tables and policies, and the import was checked with sample JSON and CSV only.

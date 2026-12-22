@@ -446,6 +446,49 @@ export function mapApi(bundle, opts = {}) {
   return mergePlans(mapDashboard(source.dashboard, opts), mapSplit(source.split, opts));
 }
 
+export function sheetRowNumber(row, index) {
+  const raw = row && (row.row || row.sheetRow || row.sheet_row);
+  const n = Number(raw);
+  if (Number.isFinite(n) && n > 0) return n;
+  return index + 2;
+}
+
+// Catch-up keeps Food Log spreadsheet rows through `foodLogThrough` (row 1 is
+// the header) and, after mapping, meals and daily logs inside [from, to].
+// Meal legacy keys stay meal|<original index> so a later import does not
+// duplicate a row that was already copied.
+export function applyCatchUpWindow(bundle, { from = '', to = '', foodLogThrough = 0 } = {}) {
+  const source = bundle || {};
+  const dashboard = { ...(source.dashboard || {}) };
+  const food = Array.isArray(dashboard.food) ? dashboard.food : [];
+  if (foodLogThrough) {
+    dashboard.food = food.filter((row, index) => sheetRowNumber(row, index) <= foodLogThrough);
+  }
+  return { ...source, dashboard };
+}
+
+export function filterPlanByDate(plan, { from = '', to = '' } = {}) {
+  if (!from && !to) return plan;
+  const inWindow = date => {
+    if (!date) return false;
+    if (from && date < from) return false;
+    if (to && date > to) return false;
+    return true;
+  };
+  const mealEntries = (plan.mealEntries || []).filter(row => inWindow(row.eaten_on));
+  const usedFoods = new Set(mealEntries.map(row => row.food_legacy_key).filter(Boolean));
+  return {
+    ...plan,
+    mealEntries,
+    dailyLogs: (plan.dailyLogs || []).filter(row => inWindow(row.log_date)),
+    foods: (plan.foods || []).filter(food => usedFoods.has(food.legacy_key)),
+    notes: [
+      ...(plan.notes || []),
+      'Catch-up window ' + (from || 'start') + ' through ' + (to || 'end') + '.'
+    ]
+  };
+}
+
 export function isNewerImport(row) {
   if (!row || !row.updated_at || !row.last_imported_at) return false;
   return String(row.updated_at) > String(row.last_imported_at);
@@ -893,11 +936,14 @@ export function parseExtrasGrid(grid) {
 function objectsFromGrid(grid) {
   if (!grid || !grid.length) return [];
   const map = headerIndex(grid[0]);
-  return grid.slice(1).filter(row => !rowEmpty(row)).map(row => {
-    const obj = {};
-    for (const [key, index] of Object.entries(map)) obj[key] = row[index];
-    return obj;
+  const out = [];
+  grid.slice(1).forEach((row, index) => {
+    if (rowEmpty(row)) return;
+    const obj = { row: index + 2 };
+    for (const [key, column] of Object.entries(map)) obj[key] = row[column];
+    out.push(obj);
   });
+  return out;
 }
 
 function goalsFromGrid(grid) {
@@ -938,7 +984,8 @@ function foodFromObjects(rows) {
     cal: cell(row, 'calories', 'calorie', 'cal', 'kcal'),
     p: cell(row, 'protein', 'p'),
     c: cell(row, 'carbs', 'carbohydrates', 'c'),
-    f: cell(row, 'fat', 'f')
+    f: cell(row, 'fat', 'f'),
+    row: cell(row, 'row', 'sheetRow', 'sheet_row')
   }));
 }
 

@@ -61,6 +61,7 @@ if (!databaseUrl) {
     await client.query('reset role');
     await client.query(readFileSync(new URL('../supabase/migrations/0003_import_extras_and_diff.sql', import.meta.url), 'utf8'));
     await client.query(readFileSync(new URL('../supabase/migrations/0004_food_search_and_merge.sql', import.meta.url), 'utf8'));
+    await client.query(readFileSync(new URL('../supabase/migrations/0005_jim_logging_and_account.sql', import.meta.url), 'utf8'));
     await client.query('set role service_role');
     await client.query('select count(*) from public.macro_targets');
     await client.query('reset role');
@@ -254,5 +255,64 @@ if (!databaseUrl) {
       [batchId]
     );
     assert.equal(gone.rows[0].n, 0);
+
+    const logged = await asUser(client, USER_A, () => client.query(
+      `select public.log_meal('2026-12-22', 'JIM bowl', 500, 40, 50, 12, 'Lunch', 1, '', null, 'jim-lunch-1') as result`
+    ));
+    assert.equal(logged.rows[0].result.replayed, false);
+    const replay = await asUser(client, USER_A, () => client.query(
+      `select public.log_meal('2026-12-22', 'JIM bowl again', 900, 1, 1, 1, 'Lunch', 1, '', null, 'jim-lunch-1') as result`
+    ));
+    assert.equal(replay.rows[0].result.replayed, true);
+    assert.equal(replay.rows[0].result.id, logged.rows[0].result.id);
+    const mealCount = await asUser(client, USER_A, () => client.query(
+      `select count(*)::int as n, max(name) as name from public.meal_entries where client_mutation_id = 'jim-lunch-1'`
+    ));
+    assert.equal(mealCount.rows[0].n, 1);
+    assert.equal(mealCount.rows[0].name, 'JIM bowl');
+    const hiddenMeal = await asUser(client, USER_B, () => client.query(
+      `select id from public.meal_entries where client_mutation_id = 'jim-lunch-1'`
+    ));
+    assert.equal(hiddenMeal.rows.length, 0);
+    const otherUser = await asUser(client, USER_B, () => client.query(
+      `select public.log_meal('2026-12-22', 'Own bowl', 100, 1, 1, 1, 'Lunch', 1, '', null, 'jim-lunch-1') as result`
+    ));
+    assert.equal(otherUser.rows[0].result.replayed, false);
+    const stillOne = await asUser(client, USER_A, () => client.query(
+      `select count(*)::int as n from public.meal_entries where client_mutation_id = 'jim-lunch-1'`
+    ));
+    assert.equal(stillOne.rows[0].n, 1);
+
+    await asUser(client, USER_A, () => client.query(
+      `select public.log_water('2026-12-22', 0.5, 'jim-water-1')`
+    ));
+    const waterReplay = await asUser(client, USER_A, () => client.query(
+      `select public.log_water('2026-12-22', 0.5, 'jim-water-1') as result`
+    ));
+    assert.equal(waterReplay.rows[0].result.replayed, true);
+    const waterDay = await asUser(client, USER_A, () => client.query(
+      `select water_l from public.daily_logs where log_date = '2026-12-22'`
+    ));
+    assert.equal(Number(waterDay.rows[0].water_l), 0.5);
+
+    await asUser(client, USER_A, () => client.query(`select public.log_weight('2026-12-22', 180)`));
+    const summary = await asUser(client, USER_A, () => client.query(
+      `select public.get_daily_summary('2026-12-22') as result`
+    ));
+    assert.equal(Number(summary.rows[0].result.calories), 500);
+    assert.equal(Number(summary.rows[0].result.weight_lb), 180);
+
+    await asUser(client, USER_B, () => client.query(`select public.delete_own_account()`));
+    const userB = await client.query('select id from auth.users where id = $1', [USER_B]);
+    assert.equal(userB.rows.length, 0);
+    const leftoverB = await client.query('select id from public.profiles where id = $1', [USER_B]);
+    assert.equal(leftoverB.rows.length, 0);
+    const stillA = await client.query('select id from auth.users where id = $1', [USER_A]);
+    assert.equal(stillA.rows.length, 1);
+    const mealsA = await client.query(
+      `select count(*)::int as n from public.meal_entries where user_id = $1 and client_mutation_id = 'jim-lunch-1'`,
+      [USER_A]
+    );
+    assert.equal(mealsA.rows[0].n, 1);
   });
 }
