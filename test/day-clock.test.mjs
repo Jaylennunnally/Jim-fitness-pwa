@@ -39,12 +39,25 @@ test('a Nutrition day the person picked stays put when the calendar rolls', () =
 
 test('opening the app on a later day does not keep a cached yesterday', () => {
   const rolled = rollCalendar({
-    sel: '2026-12-18',
-    dashToday: '2026-12-18',
-    previousToday: '2026-12-18',
-    now: new Date(2026, 11, 21, 9, 0, 0)
+    sel: '2026-12-21',
+    dashToday: '2026-12-21',
+    previousToday: null,
+    now: new Date(2026, 11, 22, 11, 27, 0)
   });
-  assert.equal(rolled.today, '2026-12-21');
-  assert.equal(rolled.homeDate, 'MONDAY, DECEMBER 21');
-  assert.equal(rolled.sel, '2026-12-21');
+  assert.equal(rolled.today, '2026-12-22');
+  assert.equal(rolled.homeDate, 'TUESDAY, DECEMBER 22');
+  assert.equal(rolled.sel, '2026-12-22');
+  assert.equal(rolled.nutritionIsToday, true);
+});
+
+test('Nutrition stays on a browsed past day when the calendar has not rolled', () => {
+  const sameDay = rollCalendar({
+    sel: '2026-12-18',
+    dashToday: '2026-12-22',
+    previousToday: '2026-12-22',
+    now: new Date(2026, 11, 22, 15, 0, 0)
+  });
+  assert.equal(sameDay.rolled, false);
+  assert.equal(sameDay.sel, '2026-12-18');
+  assert.equal(sameDay.today, '2026-12-22');
 });

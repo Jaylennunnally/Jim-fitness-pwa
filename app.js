@@ -5,7 +5,7 @@ let dashFlight=null,splitFlight=null,dashAbort=null,splitAbort=null,saveAbort=nu
 const desired=new Map(),confirmed=new Map(),acked=new Map(),queues=new Map();
 const SPLIT_KEY='jim_split',SPLIT_FRESH_MS=15000,API_MS=15000,CACHE_V=1;
 const DEMO=/[?&]demo=1\b/.test(location.search);
-const SHELL_V='jim-shell-v15';
+const SHELL_V='jim-shell-v16';
 const EDIT_PREVIEW=/[?&]editpreview=1\b/.test(location.search);
 function canEdit(){return EDIT_PREVIEW||(!DEMO&&jimBackend()==='supabase')}
 function extraSection(title){const text=String(title||'').toLowerCase();if(/\b(cardio|conditioning|treadmill|bike|run|jog)\b/.test(text))return 'cardio';if(/\b(abs|core)\b/.test(text))return 'abs';return 'extra'}
@@ -276,7 +276,7 @@ function load(){if(DEMO||!cfg().url)return Promise.resolve('ok');if(dashFlight)r
 const job=fetchDash(ctrl.signal).finally(()=>{if(dashFlight===job){dashFlight=null;if(dashAbort===ctrl)dashAbort=null}});dashFlight=job;return job}
 async function fetchDash(signal){const mine=cfg(),rev=dashRev;if(!holdUpdating&&mode!=='split')status('Updating…');let d;try{d=await api('',mine,signal);if(rev!==dashRev||!sameConn(mine,cfg()))return 'stale'}
 catch(e){if(e&&e.message==='account-changed')return 'stale';if(!sameConn(mine,cfg())||e.name==='AbortError')return 'stale';dashNote=jimBackend()==='supabase'?(e.message||'Could not load'):(e.message==='unauthorized'?'Token rejected – tap Change connection':'Offline – showing saved data');if(!holdUpdating&&mode!=='split')status(dashNote);return 'error'}
-const prevFood=D&&D.food;D=d;if(window.jimNative)callNative(()=>window.jimNative.onFoodData(prevFood,d.food,d.today));view=mine;
+syncLocalDay();const prevFood=D&&D.food;D=d;if(window.jimNative)callNative(()=>window.jimNative.onFoodData(prevFood,d.food,d.today));view=mine;
 try{saveData(d)}catch(e){}
 dashNote=updatedLabel(Date.now());if(!holdUpdating&&mode!=='split')status(dashNote);syncLocalDay();render();return 'ok'}
 function hide(){const s=$('splash');if(!s)return;s.style.opacity=0;setTimeout(()=>s.remove(),380)}
@@ -530,9 +530,9 @@ document.querySelectorAll('.qa button').forEach(b=>b.onclick=async()=>{const f=b
 if(DEMO){$('msg').textContent='Demo mode – nothing is saved';inp.value='';return}
 if(!sameConn(view,cfg())){$('msg').textContent='Connection changed. Reloading…';location.reload();return}
 const mine={url:view.url,key:view.key},rev=dashRev,logDay=mode==='home'?homeDay():sel;
-$('msg').textContent='Saving…';try{const d=await api('&action=add&date='+logDay+'&field='+f+'&value='+v,mine);if(rev!==dashRev||!sameConn(mine,cfg())){if(!sameConn(mine,cfg()))location.reload();return}D=d;saveData(d);inp.value='';$('msg').textContent=f==='weight'?'Weight logged ✓':'Water added ✓';render()}catch(e){if(e&&e.message==='account-changed')return;$('msg').textContent='Could not save: '+e.message}});
-let dashTodaySeen=iso(new Date());
-function syncLocalDay(){const today=iso(new Date());const previous=dashTodaySeen;const rolled=previous!==today;dashTodaySeen=today;if(D){D.today=today;if(!sel)sel=today;else if(rolled&&sel===previous)sel=today;else if(sel>today)sel=today}else if(rolled&&sel===previous)sel=today;return rolled}
+$('msg').textContent='Saving…';try{const d=await api('&action=add&date='+logDay+'&field='+f+'&value='+v,mine);if(rev!==dashRev||!sameConn(mine,cfg())){if(!sameConn(mine,cfg()))location.reload();return}D=d;saveData(d);inp.value='';$('msg').textContent=f==='weight'?'Weight logged ✓':'Water added ✓';syncLocalDay();render()}catch(e){if(e&&e.message==='account-changed')return;$('msg').textContent='Could not save: '+e.message}});
+let dashTodaySeen=null;
+function syncLocalDay(){const today=iso(new Date());const previous=dashTodaySeen||(D&&D.today)||today;const rolled=previous!==today;if(D)D.today=today;if(!sel)sel=today;else if(rolled&&sel===previous)sel=today;else if(sel>today)sel=today;dashTodaySeen=today;return rolled}
 function rollClock(){const movedDay=syncLocalDay();const day=todayKey(),wk=weekKey(new Date());let moved=false;if(day!==todaySeen){if(splitDay===todaySeen)splitDay=day;todaySeen=day;moved=true}if(wk!==seenWeek){seenWeek=wk;if(splitData){stripDoneFlags(splitData);desired.clear();confirmed.clear();acked.clear();moved=true;saveSplitCache()}}if(movedDay&&D)render();if(moved)renderSplit()}
 function onResume(){if(document.hidden||DEMO)return;const app=$('app');if(!app||app.style.display==='none')return;rollClock();load();if(mode==='split'||mode==='home')loadSplit()}
 document.addEventListener('visibilitychange',onResume);addEventListener('pageshow',onResume);addEventListener('focus',onResume);
@@ -541,7 +541,7 @@ addEventListener('storage',e=>{if(DEMO)return;if(e.key==='jim_url'||e.key==='jim
 paintBuild();
 watchShell();
 // boot: sample mode for previews (?demo=1), cached data instantly, then refresh
-if(DEMO){const go=()=>{if(!window.JIM_DEMO){$('setup').style.display='none';$('app').style.display='none';$('demoFail').style.display='block';setTimeout(hide,200);return}D=window.JIM_DEMO;show();render();loadSplit();dashNote='Sample data · demo mode';status(dashNote);$('reset').textContent='Exit demo';setTimeout(hide,200)};
+if(DEMO){const go=()=>{if(!window.JIM_DEMO){$('setup').style.display='none';$('app').style.display='none';$('demoFail').style.display='block';setTimeout(hide,200);return}D=window.JIM_DEMO;show();syncLocalDay();render();loadSplit();dashNote='Sample data · demo mode';status(dashNote);$('reset').textContent='Exit demo';setTimeout(hide,200)};
 $('demoRetry').onclick=()=>location.reload();$('demoExit').onclick=()=>{location.href=location.pathname};
 if(window.JIM_DEMO)go();else{const sc=document.createElement('script');sc.src='demo.js';sc.onload=sc.onerror=go;document.head.appendChild(sc)}return}
 function bootSheet(){const cached=readDash();

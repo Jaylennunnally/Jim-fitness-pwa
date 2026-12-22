@@ -13,6 +13,13 @@ test('Home paints the local day, not the Nutrition cursor', () => {
   assert.match(html, /id="homeDate"/);
 });
 
+test('a calendar rollover advances Nutrition when it was sitting on the old today', () => {
+  assert.match(app, /let dashTodaySeen=null/);
+  assert.match(app, /dashTodaySeen\|\|\(D&&D\.today\)/);
+  assert.match(app, /rolled&&sel===previous/);
+  assert.match(app, /sel===D\.today\?'Today'/);
+});
+
 test('resume, pageshow, focus, and the minute timer roll the local day', () => {
   assert.match(app, /function syncLocalDay\(\)/);
   assert.match(app, /function rollClock\(\)/);

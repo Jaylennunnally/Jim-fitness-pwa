@@ -1,6 +1,7 @@
-// Local calendar helpers for Home, Nutrition, and resume.
-// Home always follows the device's current local date. Nutrition keeps its
-// own selected day, and that selection moves forward only when it was "today".
+// Local calendar helpers for Home, Nutrition, Progress, and resume.
+// The app's "today" always follows the device's current local date.
+// The selected day moves forward only when it was the previous today.
+// A past day opened with the arrows stays put.
 
 export function localToday(date = new Date()) {
   return date.getFullYear() + '-'
@@ -32,7 +33,8 @@ export function weekKey(date = new Date()) {
 }
 
 // previousToday is the local day the app last treated as today.
-// If Nutrition was sitting on that day, move it to the new local today.
+// dashToday is the today stamp on the cached or loaded dashboard.
+// If the selected day was that old today, move it to the new local today.
 // A day the person picked on purpose stays put.
 export function rollCalendar({
   sel = null,
@@ -41,10 +43,12 @@ export function rollCalendar({
   now = new Date()
 } = {}) {
   const today = localToday(now);
-  const rolled = previousToday !== today;
+  const previous = previousToday || dashToday || today;
+  const rolled = previous !== today;
   let nextSel = sel;
   if (!nextSel) nextSel = today;
-  else if (rolled && previousToday && nextSel === previousToday) nextSel = today;
+  else if (rolled && nextSel === previous) nextSel = today;
+  else if (dashToday && rolled && nextSel === dashToday) nextSel = today;
   else if (nextSel > today) nextSel = today;
   return {
     today,
@@ -52,8 +56,9 @@ export function rollCalendar({
     dashToday: today,
     rolled,
     homeDate: formatHomeDate(today),
+    nutritionIsToday: nextSel === today,
     weekday: weekdayKey(now),
     week: weekKey(now),
-    previousDashToday: dashToday
+    previousToday: previous
   };
 }
