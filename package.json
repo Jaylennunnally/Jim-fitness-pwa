@@ -14,7 +14,7 @@
     "@supabase/supabase-js": "^2.86.0"
   },
   "devDependencies": {
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.2",
     "pg": "^8.23.1",
     "vite": "^6.0.0"
   }
